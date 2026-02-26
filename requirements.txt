@@ -1,6 +1,6 @@
 torch==2.5.1
 transformers==4.46.0
-gradio==5.0.0
+gradio==4.44.1
 accelerate==1.0.0
 sentencepiece==0.2.0
 huggingface-hub==0.26.0
