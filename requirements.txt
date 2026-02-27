@@ -1,6 +1,2 @@
-torch==2.5.1
-transformers==4.46.0
 gradio==3.50.2
-accelerate==1.0.0
-sentencepiece==0.2.0
-huggingface-hub==0.26.0
+requests==2.31.0
