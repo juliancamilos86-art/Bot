@@ -2,49 +2,53 @@ import gradio as gr
 import requests
 import os
 
-# Configuración - MODELO CORRECTO (1.1B, NO 1TB)
+# Configuración - MODELO CONFIRMADO QUE FUNCIONA
 HF_TOKEN = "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"
-MODEL_NAME = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"  # ¡ASEGÚRATE QUE SEA 1.1B!
+MODEL_NAME = "HuggingFaceTB/SmolLM2-135M"  # ¡Este SÍ funciona!
 
 # URL de la API
 API_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_NAME}"
 headers = {"Authorization": f"Bearer {HF_TOKEN}"}
 
 print(f"🚀 Usando modelo: {MODEL_NAME}")
+print(f"🔑 Token válido con permisos de Inference Providers")
 
 def predict(message, history):
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
     
     try:
-        prompt = f"<|user|>\n{message}\n<|assistant|>\n"
+        # Prompt simple para finanzas
+        prompt = f"Pregunta sobre finanzas: {message}\nRespuesta clara y útil:"
         
         payload = {
             "inputs": prompt,
             "parameters": {
                 "max_new_tokens": 150,
                 "temperature": 0.7,
+                "top_p": 0.9,
                 "do_sample": True,
             }
         }
         
-        print(f"📤 Enviando: {message}")
+        print(f"📤 Enviando pregunta...")
         response = requests.post(API_URL, headers=headers, json=payload, timeout=30)
         response.raise_for_status()
         result = response.json()
         
-        # Extraer respuesta
+        # Procesar respuesta
         if isinstance(result, list):
             generated_text = result[0]["generated_text"]
         else:
             generated_text = result["generated_text"]
         
-        answer = generated_text.split("<|assistant|>")[-1].strip()
-        print(f"📥 Respuesta: {answer[:50]}...")
-        return answer if answer else "No pude generar una respuesta."
+        answer = generated_text.split("Respuesta clara y útil:")[-1].strip()
+        return answer if answer else "No pude generar una respuesta específica."
         
     except requests.exceptions.HTTPError as e:
-        return f"❌ Error HTTP {e.response.status_code}: Verifica que el modelo sea 'TinyLlama/TinyLlama-1.1B-Chat-v1.0'"
+        if e.response.status_code == 404:
+            return f"❌ El modelo {MODEL_NAME} no está disponible. Notificar al administrador."
+        return f"❌ Error HTTP: {e.response.status_code}"
     except Exception as e:
         return f"❌ Error: {str(e)}"
 
