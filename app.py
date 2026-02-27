@@ -2,20 +2,21 @@ import gradio as gr
 import requests
 import os
 
-# Configuración - MODELO CORRECTO
+# Configuración - MODELO CORRECTO (1.1B, NO 1TB)
 HF_TOKEN = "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"
-MODEL_NAME = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"  # ¡1.1B, no 1.7B!
+MODEL_NAME = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"  # ¡ASEGÚRATE QUE SEA 1.1B!
 
-# URL de la API de Hugging Face (formato correcto)
+# URL de la API
 API_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_NAME}"
 headers = {"Authorization": f"Bearer {HF_TOKEN}"}
+
+print(f"🚀 Usando modelo: {MODEL_NAME}")
 
 def predict(message, history):
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
     
     try:
-        # Formato del prompt para TinyLlama
         prompt = f"<|user|>\n{message}\n<|assistant|>\n"
         
         payload = {
@@ -24,10 +25,10 @@ def predict(message, history):
                 "max_new_tokens": 150,
                 "temperature": 0.7,
                 "do_sample": True,
-                "top_p": 0.9
             }
         }
         
+        print(f"📤 Enviando: {message}")
         response = requests.post(API_URL, headers=headers, json=payload, timeout=30)
         response.raise_for_status()
         result = response.json()
@@ -39,12 +40,11 @@ def predict(message, history):
             generated_text = result["generated_text"]
         
         answer = generated_text.split("<|assistant|>")[-1].strip()
+        print(f"📥 Respuesta: {answer[:50]}...")
         return answer if answer else "No pude generar una respuesta."
         
-    except requests.exceptions.Timeout:
-        return "⏱️ La API está tardando mucho. Intenta de nuevo."
     except requests.exceptions.HTTPError as e:
-        return f"❌ Error HTTP: {e}"
+        return f"❌ Error HTTP {e.response.status_code}: Verifica que el modelo sea 'TinyLlama/TinyLlama-1.1B-Chat-v1.0'"
     except Exception as e:
         return f"❌ Error: {str(e)}"
 
