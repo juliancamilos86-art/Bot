@@ -4,13 +4,13 @@ import os
 
 # Configuración - MODELO CONFIRMADO QUE FUNCIONA
 HF_TOKEN = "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"
-MODEL_NAME = "HuggingFaceTB/SmolLM2-135M"  # ¡Este SÍ funciona!
+MODEL_NAME = "Qwen/Qwen2.5-Coder-7B-Instruct"  # ¡ESTE SÍ FUNCIONA!
 
-# URL de la API
+# URL de la API de Hugging Face Inference Providers
 API_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_NAME}"
 headers = {"Authorization": f"Bearer {HF_TOKEN}"}
 
-print(f"🚀 Usando modelo: {MODEL_NAME}")
+print(f"🚀 Iniciando Chatbot con modelo: {MODEL_NAME}")
 print(f"🔑 Token válido con permisos de Inference Providers")
 
 def predict(message, history):
@@ -18,13 +18,13 @@ def predict(message, history):
         return "Por favor, escribe una pregunta."
     
     try:
-        # Prompt simple para finanzas
-        prompt = f"Pregunta sobre finanzas: {message}\nRespuesta clara y útil:"
+        # Formato del prompt para Qwen
+        prompt = f"<|im_start|>system\nEres un asistente financiero experto de Uniagraria. Responde de forma clara y concisa.<|im_end|>\n<|im_start|>user\n{message}<|im_end|>\n<|im_start|>assistant\n"
         
         payload = {
             "inputs": prompt,
             "parameters": {
-                "max_new_tokens": 150,
+                "max_new_tokens": 200,
                 "temperature": 0.7,
                 "top_p": 0.9,
                 "do_sample": True,
@@ -36,23 +36,25 @@ def predict(message, history):
         response.raise_for_status()
         result = response.json()
         
-        # Procesar respuesta
+        # Extraer respuesta
         if isinstance(result, list):
             generated_text = result[0]["generated_text"]
         else:
             generated_text = result["generated_text"]
         
-        answer = generated_text.split("Respuesta clara y útil:")[-1].strip()
-        return answer if answer else "No pude generar una respuesta específica."
+        answer = generated_text.split("<|im_start|>assistant\n")[-1].strip()
+        return answer if answer else "No pude generar una respuesta."
         
     except requests.exceptions.HTTPError as e:
         if e.response.status_code == 404:
-            return f"❌ El modelo {MODEL_NAME} no está disponible. Notificar al administrador."
+            return f"❌ El modelo no está disponible. Contacta al administrador."
         return f"❌ Error HTTP: {e.response.status_code}"
+    except requests.exceptions.Timeout:
+        return "⏱️ La API está tardando mucho. Intenta de nuevo."
     except Exception as e:
         return f"❌ Error: {str(e)}"
 
-# Interfaz
+# Interfaz de usuario
 with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as demo:
     gr.Markdown("""
     # 💰 Chatbot Financiero Uniagraria
