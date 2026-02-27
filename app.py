@@ -1,9 +1,9 @@
 import gradio as gr
 import requests
 import os
-import threading
-from flask import Flask, request
-from twilio.twiml.messaging_response import MessagingResponse
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import PlainTextResponse
+import uvicorn
 
 # ─────────────────────────────────────────
 # CONFIGURACIÓN
@@ -24,10 +24,7 @@ SYSTEM_PROMPT = (
     "Máximo 3 párrafos por respuesta."
 )
 
-# Historial por número WhatsApp { "whatsapp:+57300...": [(user, bot), ...] }
 whatsapp_histories = {}
-
-print("🚀 Chatbot Financiero Uniagraria — WhatsApp + Web")
 
 # ─────────────────────────────────────────
 # FUNCIÓN CENTRAL DE IA
@@ -73,39 +70,33 @@ def ask_llm(message: str, history: list) -> str:
 
 
 # ─────────────────────────────────────────
-# FLASK — webhook en puerto 8080
-# (Render expone este puerto como URL pública)
+# FASTAPI — mismo proceso, mismo puerto
 # ─────────────────────────────────────────
-flask_app = Flask(__name__)
+app = FastAPI()
 
-@flask_app.route("/whatsapp", methods=["POST"])
-def whatsapp_webhook():
-    incoming_msg = request.form.get("Body", "").strip()
-    sender       = request.form.get("From", "unknown")
-
+@app.post("/whatsapp")
+async def whatsapp_webhook(request: Request):
+    form = await request.form()
+    incoming_msg = form.get("Body", "").strip()
+    sender       = form.get("From", "unknown")
     print(f"📱 WhatsApp [{sender}]: {incoming_msg[:80]}")
 
     history = whatsapp_histories.get(sender, [])
     answer  = ask_llm(incoming_msg, history)
-
     history.append((incoming_msg, answer))
     whatsapp_histories[sender] = history[-10:]
 
-    twiml = MessagingResponse()
-    twiml.message(answer)
-    return str(twiml), 200, {"Content-Type": "text/xml"}
+    twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response><Message>{answer}</Message></Response>"""
+    return Response(content=twiml, media_type="text/xml")
 
-@flask_app.route("/ping")
-def ping():
-    """Endpoint para el cron job de Render (keep-alive)."""
-    return "OK", 200
-
-def run_flask():
-    flask_app.run(host="0.0.0.0", port=8080, debug=False, use_reloader=False)
+@app.get("/ping")
+async def ping():
+    return PlainTextResponse("OK")
 
 
 # ─────────────────────────────────────────
-# GRADIO — interfaz web en puerto PORT
+# GRADIO — montado en FastAPI
 # ─────────────────────────────────────────
 def gradio_respond(message, chat_history):
     if not message or not message.strip():
@@ -143,21 +134,19 @@ with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as
         inputs=msg
     )
 
-    msg.submit(gradio_respond,  [msg, chatbot], [msg, chatbot])
+    msg.submit(gradio_respond,     [msg, chatbot], [msg, chatbot])
     send_btn.click(gradio_respond, [msg, chatbot], [msg, chatbot])
     clear.click(lambda: [], None, chatbot)
 
+# Montar Gradio dentro de FastAPI en la ruta "/"
+app = gr.mount_gradio_app(app, demo, path="/")
 
 # ─────────────────────────────────────────
 # ARRANQUE
 # ─────────────────────────────────────────
 if __name__ == "__main__":
-    # Flask webhook en hilo separado (puerto 8080)
-    t = threading.Thread(target=run_flask, daemon=True)
-    t.start()
-    print("✅ Flask webhook en :8080/whatsapp")
-    print("✅ Flask keep-alive en :8080/ping")
-
-    # Gradio en el puerto que Render asigna
     port = int(os.environ.get("PORT", 10000))
-    demo.launch(server_name="0.0.0.0", server_port=port, quiet=True)
+    print(f"🚀 Servidor único en puerto {port}")
+    print(f"📱 Webhook WhatsApp: /whatsapp")
+    print(f"🌐 Interfaz web: /")
+    uvicorn.run(app, host="0.0.0.0", port=port)
