@@ -1,90 +1,76 @@
-
 import gradio as gr
 import requests
 import os
 
 # Configuración
 HF_TOKEN = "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"
-MODEL_NAME = "microsoft/Phi-3-mini-4k-instruct"
 
-# URL CORRECTA según HuggingFace (router)
-API_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_NAME}"
+# URL CORRECTA: OpenAI-compatible Chat Completions via HF Router
+API_URL = "https://router.huggingface.co/v1/chat/completions"
+MODEL_NAME = "HuggingFaceTB/SmolLM2-1.7B-Instruct:hf-inference"  # Modelo gratuito y confiable
+
 headers = {
     "Authorization": f"Bearer {HF_TOKEN}",
     "Content-Type": "application/json"
 }
 
+SYSTEM_PROMPT = """Eres un asistente financiero experto de Uniagraria. 
+Responde en español de forma clara y educativa sobre finanzas, inversiones, economía y contabilidad.
+Sé conciso pero completo."""
+
 print(f"🚀 Chatbot Financiero Uniagraria")
 print(f"📡 URL: {API_URL}")
+print(f"🤖 Modelo: {MODEL_NAME}")
 
 def predict(message, history):
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
     
     try:
-        # Formato específico para Phi-3
-        prompt = f"<|user|>\n{message}<|end|>\n<|assistant|>\n"
+        # Construir historial en formato OpenAI
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        
+        # Agregar historial previo (últimos 4 turnos para no exceder tokens)
+        for user_msg, bot_msg in history[-4:]:
+            messages.append({"role": "user", "content": user_msg})
+            messages.append({"role": "assistant", "content": bot_msg})
+        
+        # Agregar mensaje actual
+        messages.append({"role": "user", "content": message})
         
         payload = {
-            "inputs": prompt,
-            "parameters": {
-                "max_new_tokens": 300,
-                "temperature": 0.7,
-                "top_p": 0.9,
-                "do_sample": True,
-                "return_full_text": False,  # Solo devuelve la respuesta, no el prompt
-            },
-            "options": {
-                "wait_for_model": True
-            }
+            "model": MODEL_NAME,
+            "messages": messages,
+            "max_tokens": 400,
+            "temperature": 0.7,
+            "stream": False
         }
         
-        print(f"📤 Enviando pregunta: {message[:50]}...")
+        print(f"📤 Pregunta: {message[:60]}...")
         response = requests.post(API_URL, headers=headers, json=payload, timeout=60)
-        
         print(f"📥 Status: {response.status_code}")
 
-        # Modelo cargándose
         if response.status_code == 503:
-            return "⏳ El modelo está cargándose. Espera 30 segundos y vuelve a intentar."
-        
-        # Error de autenticación
+            return "⏳ El modelo está cargándose. Espera 20 segundos e intenta de nuevo."
         if response.status_code == 401:
             return "❌ Token de HuggingFace inválido o expirado."
-
-        # Error de cuota
         if response.status_code == 429:
-            return "⚠️ Límite de solicitudes alcanzado. Espera un momento."
-
+            return "⚠️ Límite de solicitudes alcanzado. Espera un momento e intenta de nuevo."
         if response.status_code != 200:
-            return f"Error {response.status_code}: {response.text[:200]}"
+            return f"Error {response.status_code}: {response.text[:300]}"
             
         result = response.json()
-        print(f"📦 Respuesta recibida: {str(result)[:100]}")
-        
-        # Extraer respuesta
-        if isinstance(result, list) and len(result) > 0:
-            generated_text = result[0].get("generated_text", "")
-        elif isinstance(result, dict):
-            generated_text = result.get("generated_text", "")
-        else:
-            return "No pude interpretar la respuesta del modelo."
-
-        # Limpiar texto generado
-        answer = generated_text.strip()
-        
-        # Si accidentalmente incluye el prompt, cortarlo
-        if "<|assistant|>" in answer:
-            answer = answer.split("<|assistant|>")[-1].strip()
-        
-        return answer if answer else "No pude generar una respuesta. Intenta de nuevo."
+        answer = result["choices"][0]["message"]["content"].strip()
+        return answer if answer else "No se generó respuesta. Intenta de nuevo."
         
     except requests.exceptions.Timeout:
-        return "⏱️ Tiempo de espera agotado (60s). El modelo puede estar sobrecargado."
+        return "⏱️ Tiempo de espera agotado. Intenta de nuevo."
     except requests.exceptions.ConnectionError:
         return "🌐 Error de conexión. Verifica tu internet."
+    except KeyError as e:
+        return f"❌ Respuesta inesperada del servidor: {str(e)}"
     except Exception as e:
-        return f"❌ Error inesperado: {str(e)}"
+        return f"❌ Error: {str(e)}"
 
 
 # Interfaz
