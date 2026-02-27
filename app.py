@@ -2,24 +2,24 @@ import gradio as gr
 import requests
 import os
 
-# Configuración - USANDO LA API ORIGINAL QUE SÍ FUNCIONA
+# Configuración - NUEVA URL QUE SÍ FUNCIONA
 HF_TOKEN = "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"
-MODEL_NAME = "microsoft/phi-2"  # Volvemos a phi-2 que es excelente para finanzas
+MODEL_NAME = "microsoft/Phi-3-mini-4k-instruct"  # Modelo recomendado
 
-# API ORIGINAL de Hugging Face (la que siempre ha funcionado)
-API_URL = f"https://api-inference.huggingface.co/models/{MODEL_NAME}"
+# ¡ESTA ES LA URL CORRECTA SEGÚN LA DOCUMENTACIÓN!
+API_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_NAME}"
 headers = {"Authorization": f"Bearer {HF_TOKEN}"}
 
-print(f"🚀 Usando modelo: {MODEL_NAME}")
-print(f"🔑 Conectando a API original de Hugging Face...")
+print(f"🚀 Usando NUEVA API de Hugging Face")
+print(f"📡 URL: {API_URL}")
 
 def predict(message, history):
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
     
     try:
-        # Prompt para finanzas
-        prompt = f"Instrucción: Eres un asistente financiero experto. Responde:\nPregunta: {message}\nRespuesta:"
+        # Formato específico para Phi-3
+        prompt = f"<|user|>\n{message}\n<|assistant|>\n"
         
         payload = {
             "inputs": prompt,
@@ -27,17 +27,21 @@ def predict(message, history):
                 "max_new_tokens": 200,
                 "temperature": 0.7,
                 "top_p": 0.9,
+                "do_sample": True,
             }
         }
         
-        print(f"📤 Enviando: {message}")
+        print(f"📤 Enviando pregunta...")
         response = requests.post(API_URL, headers=headers, json=payload, timeout=30)
         
         # Si el modelo está cargándose, esperar
         if response.status_code == 503:
             return "⏳ El modelo está cargándose. Espera 20 segundos y vuelve a intentar."
         
-        response.raise_for_status()
+        # Si hay error, mostrar código
+        if response.status_code != 200:
+            return f"Error {response.status_code}: {response.text[:100]}"
+            
         result = response.json()
         
         # Extraer respuesta
@@ -46,13 +50,11 @@ def predict(message, history):
         else:
             generated_text = result["generated_text"]
         
-        answer = generated_text.split("Respuesta:")[-1].strip()
+        answer = generated_text.split("<|assistant|>")[-1].strip()
         return answer if answer else "No pude generar una respuesta."
         
-    except requests.exceptions.HTTPError as e:
-        if e.response.status_code == 401:
-            return "❌ Error de autenticación. Verifica el token."
-        return f"❌ Error: {e.response.status_code}"
+    except requests.exceptions.Timeout:
+        return "⏱️ Tiempo de espera agotado. Intenta de nuevo."
     except Exception as e:
         return f"❌ Error: {str(e)}"
 
