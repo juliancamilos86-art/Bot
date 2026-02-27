@@ -2,18 +2,20 @@ import gradio as gr
 import requests
 import os
 
-# Configuración
-API_URL = "https://api-inference.huggingface.co/models/TinyLlama/TinyLlama-1.1B-Chat-v1.0"
-headers = {"Authorization": "Bearer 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"}
+# ------------------------------------------------------------------------------
+# NUEVA CONFIGURACIÓN: La URL del router de Hugging Face
+# ------------------------------------------------------------------------------
+API_URL = "https://router.huggingface.co/hf-inference/models/TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+headers = {"Authorization": f"Bearer {os.environ.get('HF_TOKEN', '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')}"}
 
 def predict(message, history):
-    """Envía la pregunta a la API de Hugging Face y devuelve la respuesta."""
     if not message:
         return ""
 
-    # Prepara el prompt en el formato que entiende TinyLlama
+    # El formato del prompt se mantiene igual para este modelo
     prompt = f"<|user|>\n{message}\n<|assistant|>\n"
 
+    # El payload también se mantiene igual
     payload = {
         "inputs": prompt,
         "parameters": {
@@ -24,25 +26,20 @@ def predict(message, history):
     }
 
     try:
+        # La llamada es la misma, solo cambió la URL de destino
         response = requests.post(API_URL, headers=headers, json=payload)
-        response.raise_for_status()  # Lanza una excepción si hay error HTTP
+        response.raise_for_status()
         result = response.json()
-        # La API puede devolver una lista o un dict, extraemos el texto
-        if isinstance(result, list):
-            generated_text = result[0]["generated_text"]
-        else:
-            generated_text = result["generated_text"]
-
-        # Extrae solo la parte del asistente
+        generated_text = result[0]["generated_text"] if isinstance(result, list) else result["generated_text"]
         answer = generated_text.split("<|assistant|>")[-1].strip()
         return answer
-
     except requests.exceptions.RequestException as e:
+        # Este error ahora debería ser cosa del pasado
         return f"Error de conexión con la API: {e}"
     except (KeyError, IndexError, TypeError) as e:
         return f"Error al procesar la respuesta de la API: {e}"
 
-# Interfaz de usuario (igual que antes, pero sin cargar el modelo)
+# --- Interfaz de Gradio (sin cambios) ---
 with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as demo:
     gr.Markdown("""
     # 💰 Chatbot Financiero Uniagraria
