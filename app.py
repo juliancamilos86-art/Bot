@@ -1,3 +1,4 @@
+
 import gradio as gr
 import requests
 import os
@@ -6,8 +7,8 @@ import os
 HF_TOKEN = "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"
 MODEL_NAME = "microsoft/Phi-3-mini-4k-instruct"
 
-# URL CORRECTA para Inference API
-API_URL = f"https://api-inference.huggingface.co/models/{MODEL_NAME}"
+# URL CORRECTA según HuggingFace (router)
+API_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_NAME}"
 headers = {
     "Authorization": f"Bearer {HF_TOKEN}",
     "Content-Type": "application/json"
@@ -34,7 +35,7 @@ def predict(message, history):
                 "return_full_text": False,  # Solo devuelve la respuesta, no el prompt
             },
             "options": {
-                "wait_for_model": True  # Espera si el modelo está cargando
+                "wait_for_model": True
             }
         }
         
