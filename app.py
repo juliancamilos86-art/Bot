@@ -8,11 +8,11 @@ from twilio.twiml.messaging_response import MessagingResponse
 # ─────────────────────────────────────────
 # CONFIGURACIÓN
 # ─────────────────────────────────────────
-HF_TOKEN    = os.environ.get("HF_TOKEN", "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")
-API_URL     = "https://router.huggingface.co/v1/chat/completions"
-MODEL       = "meta-llama/Llama-3.1-8B-Instruct"
+HF_TOKEN = os.environ.get("HF_TOKEN", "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")
+API_URL  = "https://router.huggingface.co/v1/chat/completions"
+MODEL    = "meta-llama/Llama-3.1-8B-Instruct"
 
-HF_HEADERS  = {
+HF_HEADERS = {
     "Authorization": f"Bearer {HF_TOKEN}",
     "Content-Type":  "application/json"
 }
@@ -24,18 +24,15 @@ SYSTEM_PROMPT = (
     "Máximo 3 párrafos por respuesta."
 )
 
-# Historial por número de WhatsApp  {numero: [(user, bot), ...]}
+# Historial por número WhatsApp { "whatsapp:+57300...": [(user, bot), ...] }
 whatsapp_histories = {}
 
-print(f"🚀 Chatbot Financiero Uniagraria")
-print(f"📡 HF URL: {API_URL} | Modelo: {MODEL}")
-
+print("🚀 Chatbot Financiero Uniagraria — WhatsApp + Web")
 
 # ─────────────────────────────────────────
 # FUNCIÓN CENTRAL DE IA
 # ─────────────────────────────────────────
 def ask_llm(message: str, history: list) -> str:
-    """Llama al LLM y devuelve la respuesta en texto."""
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
     try:
@@ -76,42 +73,39 @@ def ask_llm(message: str, history: list) -> str:
 
 
 # ─────────────────────────────────────────
-# FLASK — WEBHOOK WHATSAPP (puerto 5000)
+# FLASK — webhook en puerto 8080
+# (Render expone este puerto como URL pública)
 # ─────────────────────────────────────────
 flask_app = Flask(__name__)
 
 @flask_app.route("/whatsapp", methods=["POST"])
 def whatsapp_webhook():
     incoming_msg = request.form.get("Body", "").strip()
-    sender       = request.form.get("From", "unknown")  # ej: whatsapp:+57300...
+    sender       = request.form.get("From", "unknown")
 
-    print(f"📱 WhatsApp de {sender}: {incoming_msg[:60]}")
+    print(f"📱 WhatsApp [{sender}]: {incoming_msg[:80]}")
 
-    # Recuperar historial del remitente
     history = whatsapp_histories.get(sender, [])
+    answer  = ask_llm(incoming_msg, history)
 
-    # Obtener respuesta IA
-    answer = ask_llm(incoming_msg, history)
-
-    # Guardar en historial (máx 10 turnos)
     history.append((incoming_msg, answer))
     whatsapp_histories[sender] = history[-10:]
 
-    # Responder a Twilio
     twiml = MessagingResponse()
     twiml.message(answer)
     return str(twiml), 200, {"Content-Type": "text/xml"}
 
 @flask_app.route("/ping")
 def ping():
+    """Endpoint para el cron job de Render (keep-alive)."""
     return "OK", 200
 
 def run_flask():
-    flask_app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False)
+    flask_app.run(host="0.0.0.0", port=8080, debug=False, use_reloader=False)
 
 
 # ─────────────────────────────────────────
-# GRADIO — INTERFAZ WEB (puerto principal)
+# GRADIO — interfaz web en puerto PORT
 # ─────────────────────────────────────────
 def gradio_respond(message, chat_history):
     if not message or not message.strip():
@@ -149,7 +143,7 @@ with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as
         inputs=msg
     )
 
-    msg.submit(gradio_respond, [msg, chatbot], [msg, chatbot])
+    msg.submit(gradio_respond,  [msg, chatbot], [msg, chatbot])
     send_btn.click(gradio_respond, [msg, chatbot], [msg, chatbot])
     clear.click(lambda: [], None, chatbot)
 
@@ -158,11 +152,12 @@ with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as
 # ARRANQUE
 # ─────────────────────────────────────────
 if __name__ == "__main__":
-    # Flask en hilo separado (puerto 5000 → webhook WhatsApp)
+    # Flask webhook en hilo separado (puerto 8080)
     t = threading.Thread(target=run_flask, daemon=True)
     t.start()
-    print("✅ Flask webhook corriendo en :5000/whatsapp")
+    print("✅ Flask webhook en :8080/whatsapp")
+    print("✅ Flask keep-alive en :8080/ping")
 
-    # Gradio en puerto principal (Render usa PORT)
+    # Gradio en el puerto que Render asigna
     port = int(os.environ.get("PORT", 10000))
     demo.launch(server_name="0.0.0.0", server_port=port, quiet=True)
