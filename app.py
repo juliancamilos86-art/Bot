@@ -1,18 +1,20 @@
 import gradio as gr
 import requests
 import os
+import threading
+from flask import Flask, request
+from twilio.twiml.messaging_response import MessagingResponse
 
-HF_TOKEN = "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"
+# ─────────────────────────────────────────
+# CONFIGURACIÓN
+# ─────────────────────────────────────────
+HF_TOKEN    = os.environ.get("HF_TOKEN", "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")
+API_URL     = "https://router.huggingface.co/v1/chat/completions"
+MODEL       = "meta-llama/Llama-3.1-8B-Instruct"
 
-# Router OpenAI-compatible - proveedor "fastest" (selección automática gratuita)
-API_URL = "https://router.huggingface.co/v1/chat/completions"
-
-# Modelo con :fastest → HF selecciona automáticamente el mejor proveedor disponible
-MODEL = "meta-llama/Llama-3.1-8B-Instruct"
-
-headers = {
+HF_HEADERS  = {
     "Authorization": f"Bearer {HF_TOKEN}",
-    "Content-Type": "application/json"
+    "Content-Type":  "application/json"
 }
 
 SYSTEM_PROMPT = (
@@ -22,56 +24,101 @@ SYSTEM_PROMPT = (
     "Máximo 3 párrafos por respuesta."
 )
 
-print(f"🚀 Chatbot Financiero Uniagraria")
-print(f"📡 URL: {API_URL} | Modelo: {MODEL}")
+# Historial por número de WhatsApp  {numero: [(user, bot), ...]}
+whatsapp_histories = {}
 
-def predict(message, history):
+print(f"🚀 Chatbot Financiero Uniagraria")
+print(f"📡 HF URL: {API_URL} | Modelo: {MODEL}")
+
+
+# ─────────────────────────────────────────
+# FUNCIÓN CENTRAL DE IA
+# ─────────────────────────────────────────
+def ask_llm(message: str, history: list) -> str:
+    """Llama al LLM y devuelve la respuesta en texto."""
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
-
     try:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-
         for user_msg, bot_msg in history[-4:]:
             messages.append({"role": "user",      "content": user_msg})
             messages.append({"role": "assistant", "content": bot_msg})
-
         messages.append({"role": "user", "content": message})
 
         payload = {
-            "model": MODEL,
-            "messages": messages,
-            "max_tokens": 500,
+            "model":       MODEL,
+            "messages":    messages,
+            "max_tokens":  500,
             "temperature": 0.7,
-            "stream": False
+            "stream":      False
         }
 
-        print(f"📤 Pregunta: {message[:60]}...")
-        response = requests.post(API_URL, headers=headers, json=payload, timeout=60)
-        print(f"📥 Status: {response.status_code} | {response.text[:200]}")
+        resp = requests.post(API_URL, headers=HF_HEADERS, json=payload, timeout=60)
 
-        if response.status_code == 503:
+        if resp.status_code == 503:
             return "⏳ Modelo cargándose. Espera 20 segundos e intenta de nuevo."
-        if response.status_code == 401:
+        if resp.status_code == 401:
             return "❌ Token de HuggingFace inválido o expirado."
-        if response.status_code == 429:
+        if resp.status_code == 429:
             return "⚠️ Límite de solicitudes alcanzado. Espera un momento."
-        if response.status_code != 200:
-            return f"Error {response.status_code}: {response.text[:300]}"
+        if resp.status_code != 200:
+            return f"Error {resp.status_code}: {resp.text[:200]}"
 
-        result = response.json()
-        answer = result["choices"][0]["message"]["content"].strip()
-        return answer if answer else "No se generó respuesta. Intenta de nuevo."
+        answer = resp.json()["choices"][0]["message"]["content"].strip()
+        return answer or "No se generó respuesta. Intenta de nuevo."
 
     except requests.exceptions.Timeout:
-        return "⏱️ Tiempo de espera agotado (60s). Intenta de nuevo."
+        return "⏱️ Tiempo de espera agotado. Intenta de nuevo."
     except requests.exceptions.ConnectionError:
-        return "🌐 Error de conexión. Verifica tu internet."
-    except KeyError as e:
-        return f"❌ Respuesta inesperada: {str(e)}"
+        return "🌐 Error de conexión."
     except Exception as e:
         return f"❌ Error: {str(e)}"
 
+
+# ─────────────────────────────────────────
+# FLASK — WEBHOOK WHATSAPP (puerto 5000)
+# ─────────────────────────────────────────
+flask_app = Flask(__name__)
+
+@flask_app.route("/whatsapp", methods=["POST"])
+def whatsapp_webhook():
+    incoming_msg = request.form.get("Body", "").strip()
+    sender       = request.form.get("From", "unknown")  # ej: whatsapp:+57300...
+
+    print(f"📱 WhatsApp de {sender}: {incoming_msg[:60]}")
+
+    # Recuperar historial del remitente
+    history = whatsapp_histories.get(sender, [])
+
+    # Obtener respuesta IA
+    answer = ask_llm(incoming_msg, history)
+
+    # Guardar en historial (máx 10 turnos)
+    history.append((incoming_msg, answer))
+    whatsapp_histories[sender] = history[-10:]
+
+    # Responder a Twilio
+    twiml = MessagingResponse()
+    twiml.message(answer)
+    return str(twiml), 200, {"Content-Type": "text/xml"}
+
+@flask_app.route("/ping")
+def ping():
+    return "OK", 200
+
+def run_flask():
+    flask_app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False)
+
+
+# ─────────────────────────────────────────
+# GRADIO — INTERFAZ WEB (puerto principal)
+# ─────────────────────────────────────────
+def gradio_respond(message, chat_history):
+    if not message or not message.strip():
+        return "", chat_history
+    answer = ask_llm(message, chat_history)
+    chat_history.append((message, answer))
+    return "", chat_history
 
 with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as demo:
     gr.Markdown("""
@@ -102,17 +149,20 @@ with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as
         inputs=msg
     )
 
-    def respond(message, chat_history):
-        if not message or not message.strip():
-            return "", chat_history
-        response = predict(message, chat_history)
-        chat_history.append((message, response))
-        return "", chat_history
-
-    msg.submit(respond, [msg, chatbot], [msg, chatbot])
-    send_btn.click(respond, [msg, chatbot], [msg, chatbot])
+    msg.submit(gradio_respond, [msg, chatbot], [msg, chatbot])
+    send_btn.click(gradio_respond, [msg, chatbot], [msg, chatbot])
     clear.click(lambda: [], None, chatbot)
 
+
+# ─────────────────────────────────────────
+# ARRANQUE
+# ─────────────────────────────────────────
 if __name__ == "__main__":
+    # Flask en hilo separado (puerto 5000 → webhook WhatsApp)
+    t = threading.Thread(target=run_flask, daemon=True)
+    t.start()
+    print("✅ Flask webhook corriendo en :5000/whatsapp")
+
+    # Gradio en puerto principal (Render usa PORT)
     port = int(os.environ.get("PORT", 10000))
     demo.launch(server_name="0.0.0.0", server_port=port, quiet=True)
