@@ -2,27 +2,24 @@ import gradio as gr
 import requests
 import os
 
-# CONFIGURACIÓN - MODELO CONFIRMADO QUE FUNCIONA
+# Configuración - USANDO LA API ORIGINAL QUE SÍ FUNCIONA
 HF_TOKEN = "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"
-MODEL_NAME = "microsoft/Phi-3-mini-4k-instruct"  # ¡ESTE SÍ FUNCIONA!
+MODEL_NAME = "microsoft/phi-2"  # Volvemos a phi-2 que es excelente para finanzas
 
-# URL CORRECTA según la documentación [citation:1]
-API_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_NAME}"
-headers = {
-    "Authorization": f"Bearer {HF_TOKEN}",
-    "Content-Type": "application/json"
-}
+# API ORIGINAL de Hugging Face (la que siempre ha funcionado)
+API_URL = f"https://api-inference.huggingface.co/models/{MODEL_NAME}"
+headers = {"Authorization": f"Bearer {HF_TOKEN}"}
 
-print(f"🚀 Iniciando con modelo: {MODEL_NAME}")
-print(f"🔑 Token válido: Sí")
+print(f"🚀 Usando modelo: {MODEL_NAME}")
+print(f"🔑 Conectando a API original de Hugging Face...")
 
 def predict(message, history):
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
     
     try:
-        # Formato específico para Phi-3
-        prompt = f"<|user|>\n{message}\n<|assistant|>\n"
+        # Prompt para finanzas
+        prompt = f"Instrucción: Eres un asistente financiero experto. Responde:\nPregunta: {message}\nRespuesta:"
         
         payload = {
             "inputs": prompt,
@@ -30,17 +27,17 @@ def predict(message, history):
                 "max_new_tokens": 200,
                 "temperature": 0.7,
                 "top_p": 0.9,
-                "do_sample": True,
             }
         }
         
-        print(f"📤 Enviando pregunta...")
+        print(f"📤 Enviando: {message}")
         response = requests.post(API_URL, headers=headers, json=payload, timeout=30)
         
-        # Si hay error, mostrar código
-        if response.status_code != 200:
-            return f"Error {response.status_code}: {response.text[:100]}"
-            
+        # Si el modelo está cargándose, esperar
+        if response.status_code == 503:
+            return "⏳ El modelo está cargándose. Espera 20 segundos y vuelve a intentar."
+        
+        response.raise_for_status()
         result = response.json()
         
         # Extraer respuesta
@@ -49,11 +46,15 @@ def predict(message, history):
         else:
             generated_text = result["generated_text"]
         
-        answer = generated_text.split("<|assistant|>")[-1].strip()
+        answer = generated_text.split("Respuesta:")[-1].strip()
         return answer if answer else "No pude generar una respuesta."
         
+    except requests.exceptions.HTTPError as e:
+        if e.response.status_code == 401:
+            return "❌ Error de autenticación. Verifica el token."
+        return f"❌ Error: {e.response.status_code}"
     except Exception as e:
-        return f"Error: {str(e)}"
+        return f"❌ Error: {str(e)}"
 
 # Interfaz simple
 with gr.Blocks(title="Chatbot Financiero Uniagraria") as demo:
