@@ -4,11 +4,11 @@ import os
 
 HF_TOKEN = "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"
 
-# URL del router (OpenAI-compatible)
+# Router OpenAI-compatible - proveedor "fastest" (selección automática gratuita)
 API_URL = "https://router.huggingface.co/v1/chat/completions"
 
-# Modelo confirmado que funciona con hf-inference (gratuito)
-MODEL = "HuggingFaceTB/SmolLM3-3B:hf-inference"
+# Modelo con :fastest → HF selecciona automáticamente el mejor proveedor disponible
+MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 
 headers = {
     "Authorization": f"Bearer {HF_TOKEN}",
@@ -17,13 +17,13 @@ headers = {
 
 SYSTEM_PROMPT = (
     "Eres un asistente financiero experto de Uniagraria. "
-    "Responde siempre en español, de forma clara, educativa y concisa. "
-    "Especialízate en finanzas corporativas, inversiones, economía y contabilidad."
+    "Responde SIEMPRE en español, de forma clara, educativa y concisa. "
+    "Especialízate en finanzas corporativas, inversiones, economía y contabilidad. "
+    "Máximo 3 párrafos por respuesta."
 )
 
 print(f"🚀 Chatbot Financiero Uniagraria")
-print(f"📡 URL: {API_URL}")
-print(f"🤖 Modelo: {MODEL}")
+print(f"📡 URL: {API_URL} | Modelo: {MODEL}")
 
 def predict(message, history):
     if not message or not message.strip():
@@ -41,17 +41,17 @@ def predict(message, history):
         payload = {
             "model": MODEL,
             "messages": messages,
-            "max_tokens": 400,
+            "max_tokens": 500,
             "temperature": 0.7,
             "stream": False
         }
 
         print(f"📤 Pregunta: {message[:60]}...")
         response = requests.post(API_URL, headers=headers, json=payload, timeout=60)
-        print(f"📥 Status: {response.status_code} | Body: {response.text[:200]}")
+        print(f"📥 Status: {response.status_code} | {response.text[:200]}")
 
         if response.status_code == 503:
-            return "⏳ El modelo está cargándose. Espera 20 segundos e intenta de nuevo."
+            return "⏳ Modelo cargándose. Espera 20 segundos e intenta de nuevo."
         if response.status_code == 401:
             return "❌ Token de HuggingFace inválido o expirado."
         if response.status_code == 429:
@@ -68,7 +68,7 @@ def predict(message, history):
     except requests.exceptions.ConnectionError:
         return "🌐 Error de conexión. Verifica tu internet."
     except KeyError as e:
-        return f"❌ Respuesta inesperada: {str(e)} | {response.text[:200]}"
+        return f"❌ Respuesta inesperada: {str(e)}"
     except Exception as e:
         return f"❌ Error: {str(e)}"
 
