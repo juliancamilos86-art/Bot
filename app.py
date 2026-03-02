@@ -8,7 +8,6 @@ import uvicorn
 import json
 import re
 import uuid
-import hashlib
 from datetime import datetime
 
 # ─────────────────────────────────────────
@@ -19,10 +18,10 @@ HF_TOKEN = os.environ.get("HF_TOKEN")
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
 if not HF_TOKEN:
-    raise Exception("HF_TOKEN no configurado en Render")
+    raise Exception("❌ HF_TOKEN no configurado en Render")
 
 if not DATABASE_URL:
-    raise Exception("DATABASE_URL no configurado en Render")
+    raise Exception("❌ DATABASE_URL no configurado en Render")
 
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
@@ -35,13 +34,11 @@ HF_HEADERS = {
     "Content-Type": "application/json"
 }
 
-# Información del creador (MEMORIA PERMANENTE DEL SISTEMA)
+# Información del creador
 CREADOR = "Julian Camilo Quintero Martinez"
-CREADOR_INFO = f"""
-Este sistema fue desarrollado por {CREADOR} como proyecto tecnológico institucional para Uniagraria.
-El asistente debe reconocer y mencionar a su creador cuando se le pregunte.
-"""
+CREADOR_INFO = f"Sistema desarrollado por {CREADOR} como proyecto tecnológico institucional para Uniagraria."
 
+# System Prompt actualizado con todas las áreas del conocimiento
 SYSTEM_PROMPT = (
     "Eres el Asistente Financiero Institucional de Uniagraria.\n\n"
     f"INFORMACIÓN DEL CREADOR:\n{CREADOR_INFO}\n\n"
@@ -60,12 +57,28 @@ SYSTEM_PROMPT = (
     "  Asistente: 'Hola Ana, ¿en qué puedo ayudarte?'\n"
     "  Usuario: '¿quién te creó?'\n"
     "  Asistente: 'Fui desarrollado por Julian Camilo Quintero Martinez como proyecto institucional para Uniagraria.'\n\n"
-    "Especialízate en finanzas corporativas, inversiones, economía, contabilidad, matematicas, fisica, quimica, biologia, bioquimica, ingeniero en sistemas y computacion, hacker ethico, ingeniero ambiental, metafisico, astrologo, conocedor de aves \n"
-    "Responde SIEMPRE en español, de forma ejecutiva, clara, profesional tambien puedes responder en todos los idiomos si te lo preguntan "
+    "ÁREAS DE CONOCIMIENTO:\n"
+    "- Finanzas corporativas\n"
+    "- Inversiones\n"
+    "- Economía\n"
+    "- Contabilidad\n"
+    "- Matemáticas\n"
+    "- Física\n"
+    "- Química\n"
+    "- Biología\n"
+    "- Bioquímica\n"
+    "- Ingeniería en Sistemas y Computación\n"
+    "- Hacking ético\n"
+    "- Ingeniería Ambiental\n"
+    "- Metafísica\n"
+    "- Astrología\n"
+    "- Ornitología (conocedor de aves)\n\n"
+    "Responde SIEMPRE en español, de forma ejecutiva, clara y profesional. "
+    "También puedes responder en todos los idiomas si te lo preguntan."
 )
 
 # ─────────────────────────────────────────
-# BASE DE DATOS NEON - VERSIÓN COMPLETA
+# BASE DE DATOS NEON
 # ─────────────────────────────────────────
 
 def get_db_connection():
@@ -109,7 +122,7 @@ def init_db():
             );
         """)
         
-        # Tabla de sistema (para información global)
+        # Tabla de sistema
         cur.execute("""
             CREATE TABLE IF NOT EXISTS system_info (
                 key TEXT PRIMARY KEY,
@@ -118,7 +131,7 @@ def init_db():
             );
         """)
         
-        # Guardar información del creador en el sistema
+        # Guardar información del creador
         cur.execute("""
             INSERT INTO system_info (key, value) 
             VALUES ('creador', %s)
@@ -128,24 +141,10 @@ def init_db():
         conn.commit()
         cur.close()
         conn.close()
-        print("✅ Base de datos inicializada")
-        print(f"✅ Creador registrado en el sistema: {CREADOR}")
+        print("✅ Base de datos inicializada correctamente")
+        print(f"✅ Creador registrado: {CREADOR}")
     except Exception as e:
         print(f"❌ Error inicializando DB: {e}")
-
-def get_creator_info():
-    """Obtiene información del creador desde la DB"""
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM system_info WHERE key = 'creador'")
-        result = cur.fetchone()
-        cur.close()
-        conn.close()
-        return result[0] if result else CREADOR
-    except Exception as e:
-        print(f"❌ Error obteniendo info del creador: {e}")
-        return CREADOR
 
 def create_or_get_user(session_id, user_name=None):
     """Crea o recupera un usuario"""
@@ -162,6 +161,7 @@ def create_or_get_user(session_id, user_name=None):
             conn.commit()
             cur.close()
             conn.close()
+            print(f"✅ Usuario existente: {user_id} - {db_name}")
             return user_id, db_name, user_code
         else:
             user_id = f"user_{uuid.uuid4().hex[:10]}"
@@ -172,6 +172,7 @@ def create_or_get_user(session_id, user_name=None):
             conn.commit()
             cur.close()
             conn.close()
+            print(f"🆕 Nuevo usuario creado: {user_id}")
             return user_id, user_name, None
             
     except Exception as e:
@@ -202,6 +203,7 @@ def update_user_info(user_id, user_name=None, user_code=None):
             
             cur.execute(query, tuple(params))
             conn.commit()
+            print(f"✅ Usuario {user_id} actualizado")
         
         cur.close()
         conn.close()
@@ -225,6 +227,7 @@ def save_conversation(user_id, session_id, channel, user_message, bot_response, 
         conn.commit()
         cur.close()
         conn.close()
+        print(f"✅ Conversación guardada")
     except Exception as e:
         print(f"❌ Error guardando conversación: {e}")
 
@@ -271,7 +274,7 @@ def extract_info_from_message(message):
     # Patrones para código
     code_patterns = [
         r'\b[A-Z]{2,}[0-9]{2,}\b',  # ABC123
-        r'\b[0-9]{4,10}\b',  # números
+        r'\b[0-9]{4,10}\b',  # números largos
         r'\b[A-Z0-9]{5,15}\b'  # alfanumérico
     ]
     
@@ -287,22 +290,23 @@ def extract_info_from_message(message):
 init_db()
 
 # ─────────────────────────────────────────
-# FUNCIÓN IA - CON MEMORIA DEL CREADOR
+# FUNCIÓN IA
 # ─────────────────────────────────────────
 
 def ask_llm(user_id: str, user_name: str, user_code: str, message: str, history: list) -> str:
-    """Versión con memoria del creador"""
+    """Función principal del asistente"""
     
     message_lower = message.lower()
     
     # Verificar preguntas sobre el creador
     creador_keywords = ['quien te creo', 'quién te creó', 'quien te desarrollo', 'quién te desarrolló', 
                         'quien te hizo', 'quién te hizo', 'tus creadores', 'tu creador', 'desarrollador',
-                        'julian', 'quintero', 'martinez']
+                        'julian', 'quintero', 'martinez', 'creador']
     
     if any(keyword in message_lower for keyword in creador_keywords):
         return (f"Fui desarrollado por **{CREADOR}** como proyecto tecnológico institucional para Uniagraria. "
-                f"Él es el creador de este asistente financiero y responsable de mi funcionamiento.")
+                f"Él es el creador de este asistente y responsable de mi funcionamiento. "
+                f"¿En qué más puedo ayudarte?")
     
     # Verificar preguntas sobre identidad del usuario
     if "quien soy" in message_lower or "quién soy" in message_lower or "como me llamo" in message_lower:
@@ -314,9 +318,14 @@ def ask_llm(user_id: str, user_name: str, user_code: str, message: str, history:
     # Verificar preguntas sobre código
     if "mi codigo" in message_lower or "mi código" in message_lower:
         if user_code:
-            return f"Tu código interno es **{user_code}**."
+            return f"Tu código interno es **{user_code}**. ¿Necesitas algo más?"
         else:
             return "Aún no me has proporcionado un código interno. ¿Cuál es tu código?"
+    
+    # Verificar si pregunta en otro idioma
+    idiomas = ['english', 'french', 'german', 'italian', 'portuguese', '中文', '日本語']
+    if any(idioma in message_lower for idioma in ['in english', 'en inglés', 'speak english']):
+        return "Of course! I can assist you in English. How can I help you with financial matters today?"
     
     # Construir contexto
     context = f"Usuario actual: {user_id}\n"
@@ -325,7 +334,6 @@ def ask_llm(user_id: str, user_name: str, user_code: str, message: str, history:
     if user_code:
         context += f"Código del usuario: {user_code}\n"
     
-    # Añadir información del creador al contexto
     context += f"\nInformación del sistema: Desarrollado por {CREADOR} para Uniagraria.\n"
     
     # Preparar mensajes para el modelo
@@ -334,7 +342,7 @@ def ask_llm(user_id: str, user_name: str, user_code: str, message: str, history:
         {"role": "system", "content": f"CONTEXTO ACTUAL:\n{context}"}
     ]
     
-    # Añadir historial
+    # Añadir historial (últimas 8 interacciones)
     for user_msg, bot_msg in history[-8:]:
         messages.append({"role": "user", "content": user_msg})
         messages.append({"role": "assistant", "content": bot_msg})
@@ -362,15 +370,16 @@ def ask_llm(user_id: str, user_name: str, user_code: str, message: str, history:
         return f"Error procesando tu consulta: {str(e)}"
 
 # ─────────────────────────────────────────
-# GRADIO INTERFAZ
+# GRADIO INTERFAZ (EN LA RAÍZ)
 # ─────────────────────────────────────────
 
 def process_message(message, history, session_state):
-    """Procesa mensaje con memoria"""
+    """Procesa mensaje con memoria persistente"""
     
     if not message:
         return "", history, session_state
     
+    # Inicializar sesión si es nueva
     if not session_state:
         session_id = str(uuid.uuid4())
         session_state = {
@@ -379,7 +388,9 @@ def process_message(message, history, session_state):
             "user_name": None,
             "user_code": None
         }
+        print(f"🆕 Nueva sesión: {session_id}")
     
+    # Obtener o crear usuario
     user_id, db_name, db_code = create_or_get_user(
         session_state["session_id"], 
         session_state.get("user_name")
@@ -388,23 +399,31 @@ def process_message(message, history, session_state):
     if user_id:
         session_state["user_id"] = user_id
         
+        # Actualizar con datos de la DB
         if db_name and not session_state.get("user_name"):
             session_state["user_name"] = db_name
         if db_code and not session_state.get("user_code"):
             session_state["user_code"] = db_code
         
+        # Extraer información del mensaje
         extracted = extract_info_from_message(message)
         
+        # Actualizar nombre si se detecta uno nuevo
         if extracted["name"] and not session_state.get("user_name"):
             session_state["user_name"] = extracted["name"]
             update_user_info(user_id, user_name=extracted["name"])
+            print(f"📝 Nombre guardado: {extracted['name']}")
         
+        # Actualizar código si se detecta uno nuevo
         if extracted["code"] and not session_state.get("user_code"):
             session_state["user_code"] = extracted["code"]
             update_user_info(user_id, user_code=extracted["code"])
+            print(f"📝 Código guardado: {extracted['code']}")
         
+        # Obtener historial
         history_list = get_user_history(user_id)
         
+        # Obtener respuesta
         answer = ask_llm(
             user_id=user_id,
             user_name=session_state["user_name"],
@@ -413,6 +432,7 @@ def process_message(message, history, session_state):
             history=history_list
         )
         
+        # Guardar conversación
         save_conversation(
             user_id=user_id,
             session_id=session_state["session_id"],
@@ -421,6 +441,7 @@ def process_message(message, history, session_state):
             bot_response=answer
         )
         
+        # Actualizar historial visual
         history = history or []
         history.append((message, answer))
         
@@ -428,7 +449,7 @@ def process_message(message, history, session_state):
     
     return "", history, session_state
 
-# Interfaz Gradio
+# Crear la interfaz Gradio
 with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(primary_hue="green")) as demo:
     gr.Markdown(f"""
     # 💰 Sistema Inteligente de Consultoría Financiera  
@@ -441,7 +462,7 @@ with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(pri
     gr.Markdown("""
     **📋 Instrucciones:**
     - **Di "soy [tu nombre]"** → El asistente te recordará siempre
-    - **Da tu código interno** → Quedará guardado en tu memoria personal
+    - **Da tu código interno** (ej: ABC123) → Quedará guardado en tu memoria personal
     - Pregunta **"¿quién soy?"** → El asistente dirá tu nombre
     - Pregunta **"¿cuál es mi código?"** → El asistente te dirá tu código
     - Pregunta **"¿quién te creó?"** → El asistente mencionará a su creador
@@ -453,13 +474,13 @@ with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(pri
     ### 👨‍💻 Sobre el sistema
     **Creador:** {CREADOR}  
     **Institución:** Uniagraria  
-    **Propósito:** Asistencia financiera institucional con memoria persistente
+    **Áreas de conocimiento:** Finanzas, Inversiones, Economía, Contabilidad, Matemáticas, Física, Química, Biología, Bioquímica, Ingeniería en Sistemas, Hacking ético, Ingeniería Ambiental, Metafísica, Astrología, Ornitología
     ---
     """)
     
     chatbot = gr.Chatbot(
         label="Conversación",
-        height=400,
+        height=450,
         bubble_full_width=False
     )
     
@@ -474,8 +495,10 @@ with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(pri
     
     clear = gr.Button("🗑️ Limpiar pantalla (la memoria permanece)")
     
+    # Estado de sesión (persiste por usuario)
     session_state = gr.State({})
     
+    # Eventos
     msg.submit(process_message, [msg, chatbot, session_state], [msg, chatbot, session_state])
     send_btn.click(process_message, [msg, chatbot, session_state], [msg, chatbot, session_state])
     
@@ -490,22 +513,35 @@ with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(pri
 
 app = FastAPI(title="Asistente Financiero Institucional Uniagraria")
 
-@app.get("/")
-async def root():
-    return {
+# Montar Gradio en la raíz (/)
+app = gr.mount_gradio_app(app, demo, path="/")
+
+@app.get("/api/info")
+async def api_info():
+    """Endpoint de información del sistema"""
+    return JSONResponse({
         "message": "Asistente Financiero Uniagraria",
         "creador": CREADOR,
         "institucion": "Uniagraria",
-        "interfaz": "/gradio"
-    }
+        "interfaz": "/ (raíz)",
+        "endpoints": {
+            "chat": "/ (interfaz web)",
+            "api_info": "/api/info",
+            "health": "/health",
+            "admin_users": "/admin/users",
+            "admin_system": "/admin/system"
+        }
+    })
 
 @app.get("/health")
 async def health():
-    return {
+    """Health check"""
+    return JSONResponse({
         "status": "ok",
         "database": "connected",
-        "creador": CREADOR
-    }
+        "creador": CREADOR,
+        "timestamp": datetime.now().isoformat()
+    })
 
 @app.get("/admin/users")
 async def list_users(limit: int = 10):
@@ -548,12 +584,16 @@ async def system_info():
         "institucion": "Uniagraria",
         "proyecto": "Asistente Financiero Institucional",
         "desarrollador": "Julian Camilo Quintero Martinez",
-        "version": "2.0 - Memoria Multi-Usuario",
-        "database": "Neon PostgreSQL"
+        "version": "3.0 - Memoria Multi-Usuario",
+        "database": "Neon PostgreSQL",
+        "modelo": MODEL,
+        "areas_conocimiento": [
+            "Finanzas corporativas", "Inversiones", "Economía", "Contabilidad",
+            "Matemáticas", "Física", "Química", "Biología", "Bioquímica",
+            "Ingeniería en Sistemas", "Hacking ético", "Ingeniería Ambiental",
+            "Metafísica", "Astrología", "Ornitología"
+        ]
     })
-
-# Montar Gradio
-app = gr.mount_gradio_app(app, demo, path="/")
 
 # ─────────────────────────────────────────
 # ARRANQUE
@@ -572,12 +612,14 @@ if __name__ == "__main__":
     print(f"👥 Cada usuario tiene su propia memoria")
     print(f"💾 Los datos persisten para siempre")
     print("="*60)
-    print("📊 Endpoints:")
-    print("   - /           → Información del sistema")
-    print("   - /gradio     → Interfaz de chat")
-    print("   - /health     → Health check")
-    print("   - /admin/users → Lista de usuarios")
-    print("   - /admin/system → Info del sistema")
+    print("📊 ENDPOINTS DISPONIBLES:")
+    print("   - /              → INTERFAZ PRINCIPAL (Gradio)")
+    print("   - /api/info      → Información del sistema")
+    print("   - /health        → Health check")
+    print("   - /admin/users   → Lista de usuarios")
+    print("   - /admin/system  → Info del sistema")
+    print("="*60)
+    print("✅ Interfaz visible en: http://localhost:10000/")
     print("="*60)
     
     uvicorn.run(app, host="0.0.0.0", port=port)
