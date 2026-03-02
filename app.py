@@ -34,12 +34,13 @@ HF_HEADERS = {
     "Content-Type": "application/json"
 }
 
+# Definir CREADOR aquí para que exista en todo el código
+CREADOR = "Julian Camilo Quintero Martinez"
 
 SYSTEM_PROMPT = (
     "Eres el Asistente Financiero Institucional de Uniagraria, "
-    
     "Responde SIEMPRE en español, de forma ejecutiva, clara y profesional. y en cualquier idioma si te lo piden. "
-    "Especialízate en finanzas corporativas, inversiones, economía, contabilidad, "
+    "Especialízate en finanzas corporativas, inversiones, economía, contabilidad. "
     "Debes usar el historial de conversación como memoria válida del usuario durante esta sesión. "
     "Si el usuario proporciona información como códigos o datos propios, puedes recordarlos dentro de la conversación. "
     "Si el usuario pregunta quién te creó, menciona a Julian Camilo Quintero Martinez. "
@@ -455,10 +456,9 @@ def gradio_respond(message, chat_history, session_state):
     return "", chat_history, session_state
 
 with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(primary_hue="green")) as demo:
-    gr.Markdown(f"""
+    gr.Markdown("""
     # 💰 Sistema Inteligente de Consultoría Financiera
     ### Asistente Institucional Uniagraria
-    #### Desarrollado por {CREADOR}
     ---
     """)
     
