@@ -2,47 +2,63 @@ import os
 import requests
 import psycopg2
 import gradio as gr
+from datetime import datetime
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, JSONResponse
 import uvicorn
 
 # ─────────────────────────────────────────
-# CONFIGURACIÓN GENERAL
+# CONFIGURACIÓN SEGURA
 # ─────────────────────────────────────────
 
 HF_TOKEN = os.environ.get("HF_TOKEN")
-API_URL  = "https://router.huggingface.co/v1/chat/completions"
-MODEL    = "meta-llama/Llama-3.1-8B-Instruct"
-
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
-HF_HEADERS = {
+API_URL = "https://router.huggingface.co/v1/chat/completions"
+MODEL = "meta-llama/Llama-3.1-8B-Instruct"
+
+if not HF_TOKEN:
+    raise Exception("HF_TOKEN no configurado en variables de entorno.")
+
+if not DATABASE_URL:
+    raise Exception("DATABASE_URL no configurado.")
+
+HEADERS = {
     "Authorization": f"Bearer {HF_TOKEN}",
     "Content-Type": "application/json"
 }
 
-SYSTEM_PROMPT = (
-    "Eres el Asistente Financiero Institucional de Uniagraria, "
-    "desarrollado por Julian Camilo Quintero Martinez como proyecto tecnológico institucional. "
-    "Responde SIEMPRE en español, con claridad profesional, precisión técnica y enfoque ejecutivo. "
-    "Especialízate en finanzas corporativas, contabilidad, inversiones y economía. "
-    "Máximo 3 párrafos por respuesta."
-)
+SYSTEM_PROMPT = """
+Eres el Asistente Financiero Institucional de Uniagraria,
+desarrollado por Julian Camilo Quintero Martinez como proyecto tecnológico institucional.
+
+Responde SIEMPRE en español.
+Tono ejecutivo, técnico y profesional.
+Especialista en:
+- Finanzas corporativas
+- Contabilidad
+- Evaluación de proyectos
+- Inversiones
+- Economía aplicada
+
+Máximo 3 párrafos por respuesta.
+"""
 
 # ─────────────────────────────────────────
-# BASE DE DATOS NEON
+# BASE DE DATOS
 # ─────────────────────────────────────────
 
-def get_db_connection():
+def db():
     return psycopg2.connect(DATABASE_URL)
 
 def init_db():
-    conn = get_db_connection()
+    conn = db()
     cur = conn.cursor()
     cur.execute("""
         CREATE TABLE IF NOT EXISTS chat_history (
             id SERIAL PRIMARY KEY,
             user_id TEXT,
+            channel TEXT,
             user_message TEXT,
             bot_response TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -55,62 +71,52 @@ def init_db():
 init_db()
 
 # ─────────────────────────────────────────
-# FUNCIÓN CENTRAL IA
+# MOTOR IA
 # ─────────────────────────────────────────
 
-def ask_llm(message: str, history: list) -> str:
+def ask_llm(message, history):
 
-    if not message or not message.strip():
-        return "Por favor, escribe una pregunta financiera."
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+    for u, b in history[-4:]:
+        messages.append({"role": "user", "content": u})
+        messages.append({"role": "assistant", "content": b})
+
+    messages.append({"role": "user", "content": message})
+
+    payload = {
+        "model": MODEL,
+        "messages": messages,
+        "max_tokens": 500,
+        "temperature": 0.6
+    }
 
     try:
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        r = requests.post(API_URL, headers=HEADERS, json=payload, timeout=60)
 
-        # Últimos 4 intercambios
-        for user_msg, bot_msg in history[-4:]:
-            messages.append({"role": "user", "content": user_msg})
-            messages.append({"role": "assistant", "content": bot_msg})
+        if r.status_code != 200:
+            return "El servicio de inteligencia artificial presenta intermitencia temporal."
 
-        messages.append({"role": "user", "content": message})
+        return r.json()["choices"][0]["message"]["content"].strip()
 
-        payload = {
-            "model": MODEL,
-            "messages": messages,
-            "max_tokens": 500,
-            "temperature": 0.6,
-            "stream": False
-        }
-
-        response = requests.post(
-            API_URL,
-            headers=HF_HEADERS,
-            json=payload,
-            timeout=60
-        )
-
-        if response.status_code != 200:
-            return "Actualmente el servicio de IA presenta intermitencia. Intente nuevamente en unos minutos."
-
-        data = response.json()
-        return data["choices"][0]["message"]["content"].strip()
-
-    except Exception:
-        return "Se produjo un error interno al procesar la consulta."
+    except:
+        return "Se produjo un error interno en el procesamiento."
 
 # ─────────────────────────────────────────
-# FASTAPI
+# FASTAPI CORE
 # ─────────────────────────────────────────
 
 app = FastAPI(title="Asistente Financiero Institucional Uniagraria")
 
+# Webhook WhatsApp
 @app.post("/whatsapp")
-async def whatsapp_webhook(request: Request):
+async def whatsapp(request: Request):
+
     form = await request.form()
-    incoming_msg = form.get("Body", "").strip()
+    msg = form.get("Body", "")
     sender = form.get("From", "unknown")
 
-    # Obtener historial
-    conn = get_db_connection()
+    conn = db()
     cur = conn.cursor()
 
     cur.execute("""
@@ -121,62 +127,89 @@ async def whatsapp_webhook(request: Request):
         LIMIT 4
     """, (sender,))
     rows = cur.fetchall()
-    history = [(row[0], row[1]) for row in reversed(rows)]
 
-    answer = ask_llm(incoming_msg, history)
+    history = [(r[0], r[1]) for r in reversed(rows)]
+    answer = ask_llm(msg, history)
 
-    # Guardar conversación
     cur.execute("""
-        INSERT INTO chat_history (user_id, user_message, bot_response)
-        VALUES (%s, %s, %s)
-    """, (sender, incoming_msg, answer))
+        INSERT INTO chat_history (user_id, channel, user_message, bot_response)
+        VALUES (%s, %s, %s, %s)
+    """, (sender, "whatsapp", msg, answer))
 
     conn.commit()
     cur.close()
     conn.close()
 
-    twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-<Message>{answer}</Message>
-</Response>"""
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response><Message>{answer}</Message></Response>"""
 
-    return Response(content=twiml, media_type="text/xml")
+    return Response(content=xml, media_type="text/xml")
 
-
+# Health Check
 @app.get("/ping")
 async def ping():
     return PlainTextResponse("OK")
 
+# Métricas administrativas
+@app.get("/admin/metrics")
+async def metrics():
+
+    conn = db()
+    cur = conn.cursor()
+
+    cur.execute("SELECT COUNT(*) FROM chat_history")
+    total_messages = cur.fetchone()[0]
+
+    cur.execute("""
+        SELECT channel, COUNT(*)
+        FROM chat_history
+        GROUP BY channel
+    """)
+    channels = cur.fetchall()
+
+    cur.close()
+    conn.close()
+
+    return JSONResponse({
+        "total_messages": total_messages,
+        "by_channel": {c[0]: c[1] for c in channels}
+    })
 
 # ─────────────────────────────────────────
-# INTERFAZ GRADIO PREMIUM
+# INTERFAZ GRADIO INSTITUCIONAL
 # ─────────────────────────────────────────
 
-def gradio_respond(message, image, chat_history):
+def gradio_chat(message, chat_history):
 
-    if not message or not message.strip():
-        return "", None, chat_history
+    if not message:
+        return "", chat_history
 
-    answer = ask_llm(message, chat_history)
-    chat_history.append((message, answer))
+    history = chat_history or []
+    answer = ask_llm(message, history)
 
-    return "", None, chat_history
+    history.append((message, answer))
 
+    conn = db()
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO chat_history (user_id, channel, user_message, bot_response)
+        VALUES (%s, %s, %s, %s)
+    """, ("web_user", "web", message, answer))
+    conn.commit()
+    cur.close()
+    conn.close()
 
-custom_css = """
-body {
-    background: linear-gradient(135deg, #0f3d2e, #145a32);
-}
-.gradio-container {
-    max-width: 1000px !important;
-    margin: auto !important;
-}
+    return "", history
+
+css = """
+body { background: linear-gradient(135deg,#0f3d2e,#145a32); }
+.gradio-container { max-width: 1100px !important; margin:auto; }
 """
 
 with gr.Blocks(
     title="Asistente Financiero Institucional Uniagraria",
     theme=gr.themes.Soft(),
-    css=custom_css
+    css=css
 ) as demo:
 
     gr.Markdown("""
@@ -184,28 +217,26 @@ with gr.Blocks(
     ### Desarrollado por Julian Camilo Quintero Martinez
     """)
 
-    chatbot = gr.Chatbot(height=450)
+    chatbot = gr.Chatbot(height=500)
 
     with gr.Row():
         msg = gr.Textbox(
-            label="Tu consulta financiera",
-            placeholder="Ej: ¿Qué es el EBITDA?",
-            scale=4
+            label="Consulta financiera",
+            placeholder="Ej: ¿Cómo se calcula el WACC?",
+            scale=5
         )
-        image = gr.Image(type="filepath", label="Adjuntar imagen (opcional)", scale=2)
-        send_btn = gr.Button("Enviar", variant="primary", scale=1)
+        send = gr.Button("Enviar", variant="primary")
 
     clear = gr.Button("🗑️ Limpiar conversación")
 
-    msg.submit(gradio_respond, [msg, image, chatbot], [msg, image, chatbot])
-    send_btn.click(gradio_respond, [msg, image, chatbot], [msg, image, chatbot])
+    msg.submit(gradio_chat, [msg, chatbot], [msg, chatbot])
+    send.click(gradio_chat, [msg, chatbot], [msg, chatbot])
     clear.click(lambda: [], None, chatbot)
 
-# Montar Gradio en FastAPI
 app = gr.mount_gradio_app(app, demo, path="/")
 
 # ─────────────────────────────────────────
-# ARRANQUE RENDER
+# ARRANQUE
 # ─────────────────────────────────────────
 
 if __name__ == "__main__":
