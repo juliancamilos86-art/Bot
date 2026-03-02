@@ -18,9 +18,11 @@ HF_HEADERS = {
 }
 
 SYSTEM_PROMPT = (
-    "Eres un asistente financiero experto de Uniagraria. "
-    "Responde SIEMPRE en español, de forma clara, educativa y concisa. "
-    "Especialízate en finanzas corporativas, inversiones, economía y contabilidad. "
+    "Eres el Asistente Financiero Institucional de Uniagraria, "
+    "desarrollado por Julian Camilo Quintero Martinez como proyecto tecnológico institucional. "
+    "Responde SIEMPRE en español, con claridad profesional, precisión técnica y enfoque ejecutivo. "
+    "Especialízate en finanzas corporativas, contabilidad, inversiones y economía. "
+    "Brinda explicaciones estratégicas y prácticas. "
     "Máximo 3 párrafos por respuesta."
 )
 
@@ -32,11 +34,14 @@ whatsapp_histories = {}
 def ask_llm(message: str, history: list) -> str:
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
+
     try:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+
         for user_msg, bot_msg in history[-4:]:
-            messages.append({"role": "user",      "content": user_msg})
+            messages.append({"role": "user", "content": user_msg})
             messages.append({"role": "assistant", "content": bot_msg})
+
         messages.append({"role": "user", "content": message})
 
         payload = {
@@ -79,16 +84,22 @@ async def whatsapp_webhook(request: Request):
     form = await request.form()
     incoming_msg = form.get("Body", "").strip()
     sender       = form.get("From", "unknown")
+
     print(f"📱 WhatsApp [{sender}]: {incoming_msg[:80]}")
 
     history = whatsapp_histories.get(sender, [])
     answer  = ask_llm(incoming_msg, history)
+
     history.append((incoming_msg, answer))
     whatsapp_histories[sender] = history[-10:]
 
     twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Response><Message>{answer}</Message></Response>"""
+<Response>
+<Message>{answer}</Message>
+</Response>"""
+
     return Response(content=twiml, media_type="text/xml")
+
 
 @app.get("/ping")
 async def ping():
@@ -96,26 +107,60 @@ async def ping():
 
 
 # ─────────────────────────────────────────
-# GRADIO — montado en FastAPI
+# GRADIO — INTERFAZ INSTITUCIONAL PREMIUM
 # ─────────────────────────────────────────
 def gradio_respond(message, chat_history):
     if not message or not message.strip():
         return "", chat_history
+
     answer = ask_llm(message, chat_history)
     chat_history.append((message, answer))
     return "", chat_history
 
-with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as demo:
-    gr.Markdown("""
-    # 💰 Chatbot Financiero Uniagraria
-    ### Pregúntame sobre finanzas, inversiones y economía
+
+custom_css = """
+body {
+    background: linear-gradient(135deg, #0f3d2e, #145a32);
+}
+
+.gradio-container {
+    max-width: 1000px !important;
+    margin: auto !important;
+}
+
+.header {
+    text-align: center;
+    padding: 20px;
+    color: white;
+}
+
+.footer {
+    text-align: center;
+    font-size: 14px;
+    margin-top: 20px;
+    color: #e0e0e0;
+}
+"""
+
+with gr.Blocks(
+    title="Asistente Financiero Institucional Uniagraria",
+    theme=gr.themes.Soft(),
+    css=custom_css
+) as demo:
+
+    gr.HTML("""
+        <div class="header">
+            <h1>💰 Asistente Financiero Institucional</h1>
+            <h3>Uniagraria</h3>
+            <p>Plataforma desarrollada por <strong>Julian Camilo Quintero Martinez</strong></p>
+        </div>
     """)
 
-    chatbot = gr.Chatbot(height=400, bubble_full_width=False)
+    chatbot = gr.Chatbot(height=420, bubble_full_width=False)
 
     with gr.Row():
         msg = gr.Textbox(
-            label="Tu pregunta",
+            label="Tu consulta financiera",
             placeholder="Ej: ¿Qué es el EBITDA? ¿Cómo funciona la inflación?",
             scale=4
         )
@@ -134,6 +179,13 @@ with gr.Blocks(title="Chatbot Financiero Uniagraria", theme=gr.themes.Soft()) as
         inputs=msg
     )
 
+    gr.HTML("""
+        <div class="footer">
+            © 2026 Uniagraria · Proyecto Tecnológico Institucional<br>
+            Desarrollado por Julian Camilo Quintero Martinez
+        </div>
+    """)
+
     msg.submit(gradio_respond,     [msg, chatbot], [msg, chatbot])
     send_btn.click(gradio_respond, [msg, chatbot], [msg, chatbot])
     clear.click(lambda: [], None, chatbot)
@@ -146,7 +198,9 @@ app = gr.mount_gradio_app(app, demo, path="/")
 # ─────────────────────────────────────────
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
+
     print(f"🚀 Servidor único en puerto {port}")
     print(f"📱 Webhook WhatsApp: /whatsapp")
     print(f"🌐 Interfaz web: /")
+
     uvicorn.run(app, host="0.0.0.0", port=port)
