@@ -7,6 +7,7 @@ from fastapi.responses import PlainTextResponse, JSONResponse
 import uvicorn
 import json
 import re
+import hashlib
 
 # ─────────────────────────────────────────
 # CONFIGURACIÓN
@@ -33,24 +34,24 @@ HF_HEADERS = {
 }
 
 SYSTEM_PROMPT = (
-    "Eres el Asistente Financiero Institucional de Uniagraria, "
-    "desarrollado por Julian Camilo Quintero Martinez como proyecto tecnológico institucional. "
-    "Responde SIEMPRE en español, de forma ejecutiva, clara y profesional. y en cualquier idioma si te lo piden. "
-    "Especialízate en finanzas corporativas, inversiones, economía y contabilidad. "
-    
-    "⚠️ INSTRUCCIÓN CRÍTICA DE MEMORIA: ⚠️\n"
-    "Debes RECORDAR y UTILIZAR toda la información que el usuario te ha proporcionado en conversaciones anteriores.\n"
-    "Cuando un usuario te da un código, número de identificación, o cualquier dato personal, DEBES guardarlo en tu memoria y usarlo cuando sea relevante.\n"
-    "Si el usuario pregunta '¿cuál es mi código?' DEBES responder con el código que te proporcionó anteriormente.\n"
-    "NUNCA digas 'no tengo registro' si el usuario ya te dio un código antes.\n"
-    
-    "Mantén un contexto continuo de la conversación con cada usuario. "
-    "Nunca inventes saldos bancarios ni datos financieros reales. "
-    "Máximo 3 párrafos por respuesta."
+    "Eres el Asistente Financiero Institucional de Uniagraria.\n\n"
+    "⚠️ INSTRUCCIÓN CRÍTICA - MEMORIA PERMANENTE:\n"
+    "1. Debes recordar TODO lo que el usuario te dice en TODAS las conversaciones.\n"
+    "2. Cuando un usuario te da un código (ej: ABC123), lo guardas en tu memoria y lo usas SIEMPRE.\n"
+    "3. Si el usuario pregunta '¿cuál es mi código?', respondes con el código que te dio.\n"
+    "4. Si el usuario dice su nombre (ej: 'soy Julian'), recuerdas su nombre para siempre.\n"
+    "5. NUNCA digas 'no tengo registro' si el usuario ya te ha hablado antes.\n"
+    "6. Ejemplo correcto:\n"
+    "   Usuario: 'Mi código es ABC123'\n"
+    "   Asistente: 'He registrado tu código ABC123'\n"
+    "   Usuario: (días después) '¿Cuál es mi código?'\n"
+    "   Asistente: 'Tu código es ABC123'\n\n"
+    "Especialízate en finanzas corporativas, inversiones, economía y contabilidad.\n"
+    "Responde SIEMPRE en español, de forma ejecutiva, clara y profesional."
 )
 
 # ─────────────────────────────────────────
-# BASE DE DATOS NEON (VERSIÓN CORREGIDA)
+# BASE DE DATOS NEON - VERSIÓN MEJORADA
 # ─────────────────────────────────────────
 
 def get_db_connection():
@@ -63,12 +64,24 @@ def get_db_connection():
         raise
 
 def init_db():
-    """Inicializa las tablas si no existen"""
+    """Inicializa las tablas con estructura mejorada"""
     try:
         conn = get_db_connection()
         cur = conn.cursor()
         
-        # Tabla principal de conversaciones
+        # Tabla de perfiles de usuario (memoria permanente)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS user_profiles (
+                user_id TEXT PRIMARY KEY,
+                user_name TEXT,
+                user_code TEXT,
+                known_facts JSONB DEFAULT '{}'::jsonb,
+                first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        
+        # Tabla de conversaciones
         cur.execute("""
             CREATE TABLE IF NOT EXISTS chat_history (
                 id SERIAL PRIMARY KEY,
@@ -81,118 +94,118 @@ def init_db():
             );
         """)
         
-        # Tabla para contexto permanente del usuario
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS user_context (
-                user_id TEXT PRIMARY KEY,
-                user_code TEXT,
-                full_context JSONB DEFAULT '{}'::jsonb,
-                last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-        """)
-        
         conn.commit()
         cur.close()
         conn.close()
-        print("✅ Base de datos inicializada correctamente en Neon")
+        print("✅ Base de datos inicializada con perfiles de usuario")
     except Exception as e:
         print(f"❌ Error inicializando DB: {e}")
 
-def save_user_code(user_id, code):
-    """Guarda o actualiza el código de un usuario"""
+def get_or_create_user_id(user_input, channel="web"):
+    """Genera o recupera un ID de usuario consistente"""
+    # Para la web, usamos un ID fijo para pruebas
+    if channel == "web":
+        return "web_user_permanent"
+    
+    # Para WhatsApp, usamos el número
+    return user_input
+
+def update_user_profile(user_id, message):
+    """Actualiza el perfil del usuario con información extraída"""
     try:
         conn = get_db_connection()
         cur = conn.cursor()
         
-        # Primero verificar si existe
-        cur.execute("SELECT user_code FROM user_context WHERE user_id = %s", (user_id,))
+        # Obtener perfil actual
+        cur.execute("SELECT user_name, user_code, known_facts FROM user_profiles WHERE user_id = %s", (user_id,))
         result = cur.fetchone()
         
-        if result:
-            # Actualizar existente
-            cur.execute("""
-                UPDATE user_context 
-                SET user_code = %s, last_updated = CURRENT_TIMESTAMP
-                WHERE user_id = %s
-            """, (code, user_id))
-        else:
-            # Insertar nuevo
-            cur.execute("""
-                INSERT INTO user_context (user_id, user_code, full_context)
-                VALUES (%s, %s, %s)
-            """, (user_id, code, json.dumps({"codigo": code})))
+        user_name = result[0] if result else None
+        user_code = result[1] if result else None
+        known_facts = result[2] if result and result[2] else {}
+        
+        if isinstance(known_facts, str):
+            known_facts = json.loads(known_facts)
+        
+        # Extraer nombre (ej: "soy Julian", "me llamo Pedro")
+        name_match = re.search(r'(?:soy|me llamo|mi nombre es)\s+([A-Za-z]+)', message.lower())
+        if name_match and not user_name:
+            user_name = name_match.group(1).capitalize()
+            print(f"✅ Nombre detectado: {user_name}")
+        
+        # Extraer código (ej: ABC123, COD-456)
+        code_match = re.search(r'\b[A-Z]{2,}[0-9]{2,}\b', message)
+        if code_match and not user_code:
+            user_code = code_match.group(0)
+            print(f"✅ Código detectado: {user_code}")
+        
+        # Guardar o actualizar perfil
+        cur.execute("""
+            INSERT INTO user_profiles (user_id, user_name, user_code, known_facts, last_seen)
+            VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP)
+            ON CONFLICT (user_id) 
+            DO UPDATE SET 
+                user_name = COALESCE(%s, user_profiles.user_name),
+                user_code = COALESCE(%s, user_profiles.user_code),
+                known_facts = user_profiles.known_facts || %s,
+                last_seen = CURRENT_TIMESTAMP
+        """, (user_id, user_name, user_code, json.dumps(known_facts), 
+              user_name, user_code, json.dumps(known_facts)))
         
         conn.commit()
         cur.close()
         conn.close()
-        print(f"✅ Código '{code}' guardado para usuario {user_id}")
-        return True
+        
+        return user_name, user_code
     except Exception as e:
-        print(f"❌ Error guardando código: {e}")
-        return False
+        print(f"❌ Error actualizando perfil: {e}")
+        return None, None
 
-def get_user_code(user_id):
-    """Obtiene el código de un usuario"""
+def get_user_profile(user_id):
+    """Obtiene el perfil completo del usuario"""
     try:
         conn = get_db_connection()
         cur = conn.cursor()
-        cur.execute("SELECT user_code FROM user_context WHERE user_id = %s", (user_id,))
+        cur.execute("SELECT user_name, user_code, known_facts FROM user_profiles WHERE user_id = %s", (user_id,))
         result = cur.fetchone()
         cur.close()
         conn.close()
         
-        if result and result[0]:
-            return result[0]
-        return None
+        if result:
+            return {
+                "name": result[0],
+                "code": result[1],
+                "facts": result[2] if result[2] else {}
+            }
+        return {"name": None, "code": None, "facts": {}}
     except Exception as e:
-        print(f"❌ Error obteniendo código: {e}")
-        return None
+        print(f"❌ Error obteniendo perfil: {e}")
+        return {"name": None, "code": None, "facts": {}}
 
-def extract_code_from_message(message):
-    """Extrae códigos del mensaje (ej: ABC123, COD-456, etc.)"""
-    # Patrones comunes de códigos
-    patterns = [
-        r'\b[A-Z]{2,}[0-9]{2,}\b',  # ABC123
-        r'\b[Cc][Oo][Dd][-\s]?[0-9]+\b',  # COD-123
-        r'\b[0-9]{4,10}\b',  # números largos (4-10 dígitos)
-        r'\b[A-Z0-9]{5,15}\b'  # códigos alfanuméricos
-    ]
-    
-    for pattern in patterns:
-        codes = re.findall(pattern, message)
-        if codes:
-            # Filtrar códigos que parezcan válidos (no muy cortos)
-            valid_codes = [c for c in codes if len(c) >= 4]
-            if valid_codes:
-                return valid_codes[0]  # Retornar el primero encontrado
-    
-    return None
-
-def save_to_db(user_id, channel, user_message, bot_response, image_flag=False):
-    """Guarda una conversación y extrae códigos"""
+def save_conversation(user_id, channel, user_message, bot_response, image_flag=False):
+    """Guarda la conversación"""
     try:
         conn = get_db_connection()
         cur = conn.cursor()
+        
         cur.execute("""
             INSERT INTO chat_history 
             (user_id, channel, user_message, bot_response, image_uploaded)
             VALUES (%s, %s, %s, %s, %s)
         """, (user_id, channel, user_message, bot_response, image_flag))
+        
         conn.commit()
         cur.close()
         conn.close()
-        print(f"✅ Conversación guardada - Usuario: {user_id}")
         
-        # Extraer y guardar código si existe
-        code = extract_code_from_message(user_message)
-        if code:
-            save_user_code(user_id, code)
-            
+        # Actualizar perfil con información extraída
+        update_user_profile(user_id, user_message)
+        
     except Exception as e:
-        print(f"❌ Error DB: {e}")
+        print(f"❌ Error guardando conversación: {e}")
 
-def get_last_messages(user_id, limit=10):
-    """Recupera el historial completo del usuario"""
+def get_conversation_history(user_id, limit=20):
+    """Obtiene el historial completo de conversación"""
     try:
         conn = get_db_connection()
         cur = conn.cursor()
@@ -215,45 +228,57 @@ def get_last_messages(user_id, limit=10):
 init_db()
 
 # ─────────────────────────────────────────
-# FUNCIÓN IA (VERSIÓN CORREGIDA)
+# FUNCIÓN IA - CON MEMORIA PERFECTA
 # ─────────────────────────────────────────
 
-def ask_llm(user_id: str, message: str) -> str:
+def ask_llm(user_id: str, message: str, channel="web") -> str:
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
 
     try:
-        # Obtener código del usuario
-        user_code = get_user_code(user_id)
+        # Obtener perfil del usuario
+        profile = get_user_profile(user_id)
+        user_name = profile["name"]
+        user_code = profile["code"]
         
-        # Construir mensajes con contexto FORZADO
-        messages = []
+        print(f"📋 Perfil cargado - Nombre: {user_name}, Código: {user_code}")
         
-        # System prompt con instrucciones claras
-        system_content = SYSTEM_PROMPT
+        # RESPUESTAS DIRECTAS PARA PREGUNTAS COMUNES
+        if user_code and any(word in message.lower() for word in ['código', 'codigo', 'cod']):
+            if '?' in message or 'cuál' in message.lower() or 'cual' in message.lower():
+                return f"Tu código interno es **{user_code}**. ¿Necesitas ayuda con algún tema financiero?"
         
-        # AÑADIR CÓDIGO DEL USUARIO DE MANERA EXPLÍCITA
+        if user_name and "con quien" in message.lower():
+            return f"Estás hablando con el Asistente Financiero Institucional de Uniagraria. Y sé que tú eres {user_name}. ¿En qué puedo ayudarte?"
+        
+        # Construir contexto completo
+        context_parts = []
+        
+        if user_name:
+            context_parts.append(f"El usuario se llama {user_name}")
         if user_code:
-            system_content += f"\n\n⚠️ DATOS DEL USUARIO ACTUAL (OBLIGATORIO RECORDAR):\n"
-            system_content += f"El usuario con ID '{user_id}' tiene el código interno: '{user_code}'\n"
-            system_content += f"Cuando el usuario pregunte por su código, DEBES responder con: '{user_code}'\n"
+            context_parts.append(f"El usuario tiene el código interno {user_code}")
         
-        messages.append({"role": "system", "content": system_content})
-
-        # Añadir historial completo
-        history = get_last_messages(user_id)
-        for user_msg, bot_msg in history:
+        # Obtener historial
+        history = get_conversation_history(user_id)
+        
+        # Construir mensajes para el modelo
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        
+        # Añadir contexto como system message
+        if context_parts:
+            context_str = "INFORMACIÓN QUE CONOCES DE ESTE USUARIO: " + ". ".join(context_parts)
+            messages.append({"role": "system", "content": context_str})
+        
+        # Añadir historial (últimas 10 interacciones)
+        for user_msg, bot_msg in history[-10:]:
             messages.append({"role": "user", "content": user_msg})
             messages.append({"role": "assistant", "content": bot_msg})
-
-        # Mensaje actual del usuario
+        
+        # Añadir mensaje actual
         messages.append({"role": "user", "content": message})
-
-        # DEBUG: Ver lo que se envía
-        print(f"📤 Usuario {user_id} - Código: {user_code}")
-        print(f"📤 Mensaje: {message}")
-        print(f"📤 Historia: {len(history)} mensajes")
-
+        
+        # Llamar a la API
         payload = {
             "model": MODEL,
             "messages": messages,
@@ -266,22 +291,19 @@ def ask_llm(user_id: str, message: str) -> str:
 
         if resp.status_code == 503:
             return "⏳ Modelo cargándose. Espera unos segundos."
-        if resp.status_code == 401:
-            return "❌ Token inválido."
-        if resp.status_code == 429:
-            return "⚠️ Límite alcanzado."
         if resp.status_code != 200:
             return f"Error modelo {resp.status_code}"
 
         response_text = resp.json()["choices"][0]["message"]["content"].strip()
         
-        # DEBUG: Ver respuesta
-        print(f"📥 Respuesta: {response_text[:100]}...")
+        # Verificar que la respuesta no contradiga lo que sabemos
+        if user_code and "no tengo registro" in response_text.lower() and "código" in message.lower():
+            return f"Tu código es {user_code}. Disculpa el error anterior. ¿En qué puedo ayudarte?"
         
         return response_text
 
     except Exception as e:
-        print(f"❌ Error en ask_llm: {e}")
+        print(f"❌ Error: {e}")
         return f"Error interno: {str(e)}"
 
 # ─────────────────────────────────────────
@@ -296,13 +318,12 @@ async def whatsapp_webhook(request: Request):
     incoming_msg = form.get("Body", "").strip()
     sender = form.get("From", "unknown")
 
-    answer = ask_llm(sender, incoming_msg)
-
-    save_to_db(sender, "whatsapp", incoming_msg, answer)
+    user_id = get_or_create_user_id(sender, "whatsapp")
+    answer = ask_llm(user_id, incoming_msg, "whatsapp")
+    save_conversation(user_id, "whatsapp", incoming_msg, answer)
 
     twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response><Message>{answer}</Message></Response>"""
-
     return Response(content=twiml, media_type="text/xml")
 
 @app.get("/ping")
@@ -316,41 +337,42 @@ async def metrics():
         cur = conn.cursor()
 
         cur.execute("SELECT COUNT(*) FROM chat_history")
-        total = cur.fetchone()[0]
+        total_msgs = cur.fetchone()[0]
 
-        cur.execute("SELECT channel, COUNT(*) FROM chat_history GROUP BY channel")
-        rows = cur.fetchall()
+        cur.execute("SELECT COUNT(*) FROM user_profiles")
+        total_users = cur.fetchone()[0]
         
-        cur.execute("SELECT COUNT(*) FROM user_context WHERE user_code IS NOT NULL")
+        cur.execute("SELECT COUNT(*) FROM user_profiles WHERE user_code IS NOT NULL")
         users_with_code = cur.fetchone()[0]
+        
+        cur.execute("SELECT COUNT(*) FROM user_profiles WHERE user_name IS NOT NULL")
+        users_with_name = cur.fetchone()[0]
 
         cur.close()
         conn.close()
 
         return JSONResponse({
-            "total_messages": total,
-            "users_with_code": users_with_code,
-            "by_channel": {r[0]: r[1] for r in rows}
+            "total_mensajes": total_msgs,
+            "total_usuarios": total_users,
+            "usuarios_con_codigo": users_with_code,
+            "usuarios_con_nombre": users_with_name
         })
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
 @app.get("/admin/user/{user_id}")
 async def get_user_data(user_id: str):
-    """Endpoint para ver datos de un usuario"""
-    try:
-        code = get_user_code(user_id)
-        history = get_last_messages(user_id, limit=10)
-        
-        return JSONResponse({
-            "user_id": user_id,
-            "codigo": code,
-            "historial_reciente": [
-                {"tu": h[0], "asistente": h[1]} for h in history[-5:]
-            ]
-        })
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
+    """Ver información completa de un usuario"""
+    profile = get_user_profile(user_id)
+    history = get_conversation_history(user_id, limit=10)
+    
+    return JSONResponse({
+        "user_id": user_id,
+        "perfil": profile,
+        "ultimas_conversaciones": [
+            {"usuario": h[0], "asistente": h[1]} for h in history[-5:]
+        ]
+    })
 
 # ─────────────────────────────────────────
 # GRADIO
@@ -360,55 +382,49 @@ def gradio_respond(message, chat_history, image):
     if not message and image is None:
         return "", chat_history
 
-    user_id = "web_user"
+    user_id = "web_user_permanent"  # ID FIJO para memoria permanente
     image_flag = False
 
     if image is not None:
         message = f"{message}\n\n[Usuario adjuntó imagen]"
         image_flag = True
 
-    answer = ask_llm(user_id, message)
-
-    save_to_db(user_id, "web", message, answer, image_flag)
+    answer = ask_llm(user_id, message, "web")
+    save_conversation(user_id, "web", message, answer, image_flag)
 
     chat_history = chat_history or []
     chat_history.append((message, answer))
 
     return "", chat_history
 
-with gr.Blocks(
-    title="Asistente Financiero Institucional Uniagraria",
-    theme=gr.themes.Soft(primary_hue="green")
-) as demo:
-
+# Interfaz Gradio
+with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(primary_hue="green")) as demo:
     gr.Markdown("""
     # 💰 Sistema Inteligente de Consultoría Financiera  
     ### Asistente Institucional Uniagraria  
     #### Desarrollado por Julian Camilo Quintero Martinez
     ---
-    ### 🧠 MEMORIA ACTIVADA - El asistente recuerda TODA tu información
+    ### 🧠 MEMORIA PERMANENTE ACTIVADA - NUNCA OLVIDO NADA
     """)
 
     chatbot = gr.Chatbot(height=450)
-
-    msg = gr.Textbox(
-        label="Consulta Financiera",
-        placeholder="Ej: ¿Cómo se calcula el WACC?"
-    )
-
-    image = gr.Image(
-        label="Adjuntar imagen (opcional)",
-        type="numpy",
-        height=200
-    )
-
-    send_btn = gr.Button("Enviar Consulta", variant="primary")
+    
+    with gr.Row():
+        msg = gr.Textbox(
+            label="Consulta Financiera",
+            placeholder="Ej: Mi código interno es ABC123",
+            scale=4
+        )
+        send_btn = gr.Button("Enviar", variant="primary", scale=1)
+    
+    image = gr.Image(label="Adjuntar imagen (opcional)", type="numpy", height=150)
     clear = gr.Button("🗑️ Limpiar conversación")
 
     msg.submit(gradio_respond, [msg, chatbot, image], [msg, chatbot])
     send_btn.click(gradio_respond, [msg, chatbot, image], [msg, chatbot])
     clear.click(lambda: [], None, chatbot)
 
+# Montar Gradio en FastAPI
 app = gr.mount_gradio_app(app, demo, path="/")
 
 # ─────────────────────────────────────────
@@ -418,7 +434,7 @@ app = gr.mount_gradio_app(app, demo, path="/")
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     print(f"🚀 Servidor en puerto {port}")
-    print(f"📦 Conectado a Neon DB: {DATABASE_URL[:20]}...")
-    print("🧠 Sistema de memoria FORZADA activado")
-    print("💾 Los códigos se guardan y recuerdan automáticamente")
+    print(f"📦 Conectado a Neon DB")
+    print("🧠 MEMORIA PERMANENTE ACTIVADA")
+    print("📋 Los usuarios tienen perfiles persistentes")
     uvicorn.run(app, host="0.0.0.0", port=port)
