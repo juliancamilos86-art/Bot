@@ -6,7 +6,7 @@ from fastapi.responses import PlainTextResponse
 import uvicorn
 
 # ─────────────────────────────────────────
-# CONFIGURACIÓN
+# CONFIGURACIÓN final 
 # ─────────────────────────────────────────
 HF_TOKEN = os.environ.get("HF_TOKEN", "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")
 API_URL  = "https://router.huggingface.co/v1/chat/completions"
