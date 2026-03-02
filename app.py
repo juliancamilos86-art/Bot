@@ -460,14 +460,9 @@ with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(pri
     """)
     
     gr.Markdown("""
-    **📋 Instrucciones:**
-    - **Di "soy [tu nombre]"** → El asistente te recordará siempre
-    - **Da tu código interno** (ej: ABC123) → Quedará guardado en tu memoria personal
-    - Pregunta **"¿quién soy?"** → El asistente dirá tu nombre
-    - Pregunta **"¿cuál es mi código?"** → El asistente te dirá tu código
-    - Pregunta **"¿quién te creó?"** → El asistente mencionará a su creador
-    - Vuelve cuando quieras y recordará todo
-    """)
+    ** Instrucciones:**
+    - **Di "soy [tu nombre]"** → El asistente te recordará siempre Memoria multi usuario***
+    )
     
   
     
