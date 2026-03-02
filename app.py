@@ -1,27 +1,24 @@
-import gradio as gr
-import requests
 import os
+import requests
 import psycopg2
+import gradio as gr
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
 import uvicorn
 
 # ─────────────────────────────────────────
-# CONFIGURACIÓN
+# CONFIGURACIÓN GENERAL
 # ─────────────────────────────────────────
 
-HF_TOKEN = os.environ.get("HF_TOKEN", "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")
+HF_TOKEN = os.environ.get("HF_TOKEN")
 API_URL  = "https://router.huggingface.co/v1/chat/completions"
 MODEL    = "meta-llama/Llama-3.1-8B-Instruct"
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://neondb_owner:npg_BEqSYyf9i2RV@ep-weathered-base-aimcgdbg-pooler.c-4.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
-)
+DATABASE_URL = os.environ.get("DATABASE_URL")
 
 HF_HEADERS = {
     "Authorization": f"Bearer {HF_TOKEN}",
-    "Content-Type":  "application/json"
+    "Content-Type": "application/json"
 }
 
 SYSTEM_PROMPT = (
@@ -33,7 +30,7 @@ SYSTEM_PROMPT = (
 )
 
 # ─────────────────────────────────────────
-# CONEXIÓN A NEON POSTGRES
+# BASE DE DATOS NEON
 # ─────────────────────────────────────────
 
 def get_db_connection():
@@ -58,15 +55,18 @@ def init_db():
 init_db()
 
 # ─────────────────────────────────────────
-# FUNCIÓN CENTRAL DE IA
+# FUNCIÓN CENTRAL IA
 # ─────────────────────────────────────────
+
 def ask_llm(message: str, history: list) -> str:
+
     if not message or not message.strip():
-        return "Por favor, escribe una pregunta."
+        return "Por favor, escribe una pregunta financiera."
 
     try:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
+        # Últimos 4 intercambios
         for user_msg, bot_msg in history[-4:]:
             messages.append({"role": "user", "content": user_msg})
             messages.append({"role": "assistant", "content": bot_msg})
@@ -77,26 +77,31 @@ def ask_llm(message: str, history: list) -> str:
             "model": MODEL,
             "messages": messages,
             "max_tokens": 500,
-            "temperature": 0.7,
+            "temperature": 0.6,
             "stream": False
         }
 
-        resp = requests.post(API_URL, headers=HF_HEADERS, json=payload, timeout=60)
+        response = requests.post(
+            API_URL,
+            headers=HF_HEADERS,
+            json=payload,
+            timeout=60
+        )
 
-        if resp.status_code != 200:
-            return f"Error {resp.status_code}: {resp.text[:200]}"
+        if response.status_code != 200:
+            return "Actualmente el servicio de IA presenta intermitencia. Intente nuevamente en unos minutos."
 
-        return resp.json()["choices"][0]["message"]["content"].strip()
+        data = response.json()
+        return data["choices"][0]["message"]["content"].strip()
 
-    except Exception as e:
-        return f"❌ Error: {str(e)}"
-
+    except Exception:
+        return "Se produjo un error interno al procesar la consulta."
 
 # ─────────────────────────────────────────
 # FASTAPI
 # ─────────────────────────────────────────
 
-app = FastAPI()
+app = FastAPI(title="Asistente Financiero Institucional Uniagraria")
 
 @app.post("/whatsapp")
 async def whatsapp_webhook(request: Request):
@@ -104,9 +109,10 @@ async def whatsapp_webhook(request: Request):
     incoming_msg = form.get("Body", "").strip()
     sender = form.get("From", "unknown")
 
-    # Obtener historial desde DB
+    # Obtener historial
     conn = get_db_connection()
     cur = conn.cursor()
+
     cur.execute("""
         SELECT user_message, bot_response
         FROM chat_history
@@ -119,11 +125,12 @@ async def whatsapp_webhook(request: Request):
 
     answer = ask_llm(incoming_msg, history)
 
-    # Guardar en DB
+    # Guardar conversación
     cur.execute("""
         INSERT INTO chat_history (user_id, user_message, bot_response)
         VALUES (%s, %s, %s)
     """, (sender, incoming_msg, answer))
+
     conn.commit()
     cur.close()
     conn.close()
@@ -142,16 +149,18 @@ async def ping():
 
 
 # ─────────────────────────────────────────
-# GRADIO INTERFAZ PREMIUM
+# INTERFAZ GRADIO PREMIUM
 # ─────────────────────────────────────────
 
-def gradio_respond(message, chat_history):
+def gradio_respond(message, image, chat_history):
+
     if not message or not message.strip():
-        return "", chat_history
+        return "", None, chat_history
 
     answer = ask_llm(message, chat_history)
     chat_history.append((message, answer))
-    return "", chat_history
+
+    return "", None, chat_history
 
 
 custom_css = """
@@ -175,7 +184,7 @@ with gr.Blocks(
     ### Desarrollado por Julian Camilo Quintero Martinez
     """)
 
-    chatbot = gr.Chatbot(height=420)
+    chatbot = gr.Chatbot(height=450)
 
     with gr.Row():
         msg = gr.Textbox(
@@ -183,18 +192,20 @@ with gr.Blocks(
             placeholder="Ej: ¿Qué es el EBITDA?",
             scale=4
         )
+        image = gr.Image(type="filepath", label="Adjuntar imagen (opcional)", scale=2)
         send_btn = gr.Button("Enviar", variant="primary", scale=1)
 
     clear = gr.Button("🗑️ Limpiar conversación")
 
-    msg.submit(gradio_respond, [msg, chatbot], [msg, chatbot])
-    send_btn.click(gradio_respond, [msg, chatbot], [msg, chatbot])
+    msg.submit(gradio_respond, [msg, image, chatbot], [msg, image, chatbot])
+    send_btn.click(gradio_respond, [msg, image, chatbot], [msg, image, chatbot])
     clear.click(lambda: [], None, chatbot)
 
+# Montar Gradio en FastAPI
 app = gr.mount_gradio_app(app, demo, path="/")
 
 # ─────────────────────────────────────────
-# ARRANQUE
+# ARRANQUE RENDER
 # ─────────────────────────────────────────
 
 if __name__ == "__main__":
