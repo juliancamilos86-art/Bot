@@ -469,14 +469,7 @@ with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(pri
     - Vuelve cuando quieras y recordará todo
     """)
     
-    gr.Markdown(f"""
-    ---
-    ### 👨‍💻 Sobre el sistema
-    **Creador:** {CREADOR}  
-    **Institución:** Uniagraria  
-    **Áreas de conocimiento:** Finanzas, Inversiones, Economía, Contabilidad, Matemáticas, Física, Química, Biología, Bioquímica, Ingeniería en Sistemas, Hacking ético, Ingeniería Ambiental, Metafísica, Astrología, Ornitología
-    ---
-    """)
+  
     
     chatbot = gr.Chatbot(
         label="Conversación",
