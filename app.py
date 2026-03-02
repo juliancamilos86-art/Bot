@@ -13,6 +13,16 @@ import uvicorn
 HF_TOKEN = os.environ.get("HF_TOKEN")
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
+if not HF_TOKEN:
+    raise Exception("HF_TOKEN no configurado en Render")
+
+if not DATABASE_URL:
+    raise Exception("DATABASE_URL no configurado en Render")
+
+# Fix por si viene como postgres://
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
 API_URL = "https://router.huggingface.co/v1/chat/completions"
 MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 
@@ -25,7 +35,7 @@ SYSTEM_PROMPT = (
     "Eres el Asistente Financiero Institucional de Uniagraria, "
     "desarrollado por Julian Camilo Quintero Martinez como proyecto tecnológico institucional. "
     "Responde SIEMPRE en español tambien en cualquier idioma si te preguntan , de forma ejecutiva, clara y profesional. "
-    "Especialízate en finanzas corporativas, inversiones, economía y contabilidad, asi como tambien en matematicas programacion eres experto en todo. "
+    "Especialízate en finanzas corporativas, inversiones, economía y contabilidad, asi como tambien en matematicas programacion eres experto en todo fisica quimica exel word todo . "
     "Máximo 3 párrafos por respuesta."
 )
 
@@ -51,6 +61,7 @@ def init_db():
             channel TEXT,
             user_message TEXT,
             bot_response TEXT,
+            image_uploaded BOOLEAN DEFAULT FALSE,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
     """)
@@ -59,6 +70,22 @@ def init_db():
     conn.close()
 
 init_db()
+
+def save_to_db(user_id, channel, user_message, bot_response, image_flag=False):
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO chat_history 
+            (user_id, channel, user_message, bot_response, image_uploaded)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (user_id, channel, user_message, bot_response, image_flag))
+        conn.commit()
+        cur.close()
+        conn.close()
+        print("✅ Guardado en Neon")
+    except Exception as e:
+        print("❌ Error DB:", e)
 
 # ─────────────────────────────────────────
 # FUNCIÓN IA
@@ -89,19 +116,18 @@ def ask_llm(message: str, history: list) -> str:
         resp = requests.post(API_URL, headers=HF_HEADERS, json=payload, timeout=60)
 
         if resp.status_code == 503:
-            return "⏳ Modelo cargándose. Espera 20 segundos e intenta de nuevo."
+            return "⏳ Modelo cargándose. Espera 20 segundos."
         if resp.status_code == 401:
             return "❌ Token inválido."
         if resp.status_code == 429:
-            return "⚠️ Límite alcanzado. Espera un momento."
+            return "⚠️ Límite alcanzado."
         if resp.status_code != 200:
-            return f"Error {resp.status_code}"
+            return f"Error modelo {resp.status_code}"
 
         return resp.json()["choices"][0]["message"]["content"].strip()
 
     except Exception as e:
         return f"Error interno: {str(e)}"
-
 
 # ─────────────────────────────────────────
 # FASTAPI
@@ -122,19 +148,7 @@ async def whatsapp_webhook(request: Request):
     history.append((incoming_msg, answer))
     whatsapp_histories[sender] = history[-10:]
 
-    # Guardar en DB
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("""
-            INSERT INTO chat_history (user_id, channel, user_message, bot_response)
-            VALUES (%s, %s, %s, %s)
-        """, (sender, "whatsapp", incoming_msg, answer))
-        conn.commit()
-        cur.close()
-        conn.close()
-    except Exception as e:
-        print("DB error:", e)
+    save_to_db(sender, "whatsapp", incoming_msg, answer)
 
     twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response><Message>{answer}</Message></Response>"""
@@ -144,6 +158,31 @@ async def whatsapp_webhook(request: Request):
 @app.get("/ping")
 async def ping():
     return PlainTextResponse("OK")
+
+@app.get("/db-test")
+async def db_test():
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT NOW();")
+        result = cur.fetchone()
+        cur.close()
+        conn.close()
+        return {"status": "connected", "server_time": str(result)}
+    except Exception as e:
+        return {"error": str(e)}
+
+@app.get("/admin/conversations")
+async def conversations():
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM chat_history ORDER BY created_at DESC LIMIT 100")
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+
+    return JSONResponse(rows)
 
 @app.get("/admin/metrics")
 async def metrics():
@@ -165,9 +204,8 @@ async def metrics():
         "by_channel": {r[0]: r[1] for r in rows}
     })
 
-
 # ─────────────────────────────────────────
-# GRADIO INTERFAZ PROFESIONAL
+# GRADIO INTERFAZ
 # ─────────────────────────────────────────
 
 def gradio_respond(message, chat_history, image):
@@ -176,34 +214,22 @@ def gradio_respond(message, chat_history, image):
         return "", chat_history
 
     history = chat_history or []
+    image_flag = False
 
     if image is not None:
-        message = f"{message}\n\n[Usuario adjuntó una imagen para análisis financiero.]"
+        message = f"{message}\n\n[Usuario adjuntó imagen para análisis financiero]"
+        image_flag = True
 
     answer = ask_llm(message, history)
     history.append((message, answer))
 
-    # Guardar en DB
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("""
-            INSERT INTO chat_history (user_id, channel, user_message, bot_response)
-            VALUES (%s, %s, %s, %s)
-        """, ("web_user", "web", message, answer))
-        conn.commit()
-        cur.close()
-        conn.close()
-    except Exception as e:
-        print("DB error:", e)
+    save_to_db("web_user", "web", message, answer, image_flag)
 
     return "", history
-
 
 custom_css = """
 body {
     background: linear-gradient(135deg,#0f3d2e,#145a32);
-    font-family: Arial, sans-serif;
 }
 .gradio-container {
     max-width: 1100px !important;
@@ -219,8 +245,8 @@ with gr.Blocks(
 ) as demo:
 
     gr.Markdown("""
-    # 💰 Asistente Financiero Institucional Uniagraria  
-    ### Sistema Inteligente de Consultoría Financiera  
+    # 💰 Sistema Inteligente de Consultoría Financiera  
+    ### Asistente Institucional Uniagraria  
     #### Desarrollado por Julian Camilo Quintero Martinez
     ---
     """)
@@ -246,7 +272,7 @@ with gr.Blocks(
     send_btn.click(gradio_respond, [msg, chatbot, image], [msg, chatbot])
     clear.click(lambda: [], None, chatbot)
 
-    gr.Markdown("🟢 Sistema activo | Base de datos en la nube | IA operativa")
+    gr.Markdown("🟢 Sistema activo | Base de datos Neon | IA operativa")
 
 app = gr.mount_gradio_app(app, demo, path="/")
 
