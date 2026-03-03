@@ -48,7 +48,7 @@ SYSTEM_PROMPT = (
 )
 
 # ─────────────────────────────────────────
-# HTML PERSONALIZADO PARA UNIAGRARIA
+# HTML PERSONALIZADO PARA UNIAGRARIA (COLOR VERDE)
 # ─────────────────────────────────────────
 
 HTML_TEMPLATE = """<!DOCTYPE html>
@@ -67,20 +67,22 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     
     <style>
         :root {
-            --uniagraria-blue: #0a2a4c;
-            --uniagraria-gold: #c5a028;
+            --uniagraria-green: #2e7d32;
+            --uniagraria-green-light: #4caf50;
+            --uniagraria-green-dark: #1b5e20;
+            --uniagraria-gold: #ffb300;
             --uniagraria-light: #f8f9fa;
             --uniagraria-dark: #1e2a3a;
         }
         
         body {
             font-family: 'Montserrat', sans-serif;
-            background: linear-gradient(135deg, var(--uniagraria-blue) 0%, #11396d 100%);
+            background: linear-gradient(135deg, var(--uniagraria-green-dark) 0%, var(--uniagraria-green) 100%);
             min-height: 100vh;
         }
         
         .navbar-uniagraria {
-            background: rgba(10, 42, 76, 0.95);
+            background: rgba(27, 94, 32, 0.95);
             backdrop-filter: blur(10px);
             border-bottom: 3px solid var(--uniagraria-gold);
             padding: 1rem 0;
@@ -133,7 +135,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
         
         .user-message {
-            background: var(--uniagraria-blue);
+            background: var(--uniagraria-green);
             color: white;
             margin-left: auto;
             border-bottom-right-radius: 5px;
@@ -173,7 +175,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
         
         .btn-uniagraria {
-            background: var(--uniagraria-blue);
+            background: var(--uniagraria-green);
             color: white;
             border-radius: 50px;
             padding: 12px 30px;
@@ -184,7 +186,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         
         .btn-uniagraria:hover {
             background: var(--uniagraria-gold);
-            color: var(--uniagraria-blue);
+            color: var(--uniagraria-green-dark);
             transform: translateY(-2px);
         }
         
@@ -200,7 +202,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         
         .btn-outline-uniagraria:hover {
             background: var(--uniagraria-gold);
-            color: var(--uniagraria-blue);
+            color: var(--uniagraria-green-dark);
         }
         
         .image-preview {
@@ -242,7 +244,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
         
         .chat-box::-webkit-scrollbar-thumb:hover {
-            background: var(--uniagraria-blue);
+            background: var(--uniagraria-green);
         }
     </style>
 </head>
@@ -424,28 +426,81 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 """
 
 # ─────────────────────────────────────────
-# BASE DE DATOS NEON
+# BASE DE DATOS NEON - VERSIÓN CON MIGRACIÓN
 # ─────────────────────────────────────────
 
 def get_db_connection():
     return psycopg2.connect(DATABASE_URL, sslmode="require")
 
 def init_db():
+    """Inicializa las tablas y migra datos existentes"""
     conn = get_db_connection()
     cur = conn.cursor()
     
+    # Verificar si la tabla chat_history existe
     cur.execute("""
-        CREATE TABLE IF NOT EXISTS chat_history (
-            id SERIAL PRIMARY KEY,
-            session_id TEXT,
-            channel TEXT,
-            user_message TEXT,
-            bot_response TEXT,
-            image_uploaded BOOLEAN DEFAULT FALSE,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        SELECT EXISTS (
+            SELECT FROM information_schema.tables 
+            WHERE table_name = 'chat_history'
         );
     """)
+    table_exists = cur.fetchone()[0]
     
+    if table_exists:
+        # Verificar las columnas actuales
+        cur.execute("""
+            SELECT column_name 
+            FROM information_schema.columns 
+            WHERE table_name = 'chat_history'
+        """)
+        columns = [row[0] for row in cur.fetchall()]
+        print(f"📊 Columnas actuales en chat_history: {columns}")
+        
+        # Si no tiene session_id, crear nueva tabla y migrar
+        if 'session_id' not in columns:
+            print("🔄 Migrando base de datos a nuevo formato...")
+            
+            # Crear tabla temporal
+            cur.execute("""
+                CREATE TABLE chat_history_new (
+                    id SERIAL PRIMARY KEY,
+                    session_id TEXT,
+                    channel TEXT,
+                    user_message TEXT,
+                    bot_response TEXT,
+                    image_uploaded BOOLEAN DEFAULT FALSE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+            
+            # Migrar datos existentes (usando user_id como session_id)
+            cur.execute("""
+                INSERT INTO chat_history_new (session_id, channel, user_message, bot_response, image_uploaded, created_at)
+                SELECT user_id, channel, user_message, bot_response, image_uploaded, created_at
+                FROM chat_history;
+            """)
+            
+            # Renombrar tablas
+            cur.execute("DROP TABLE chat_history;")
+            cur.execute("ALTER TABLE chat_history_new RENAME TO chat_history;")
+            
+            print("✅ Migración completada")
+    else:
+        # Crear tabla nueva
+        cur.execute("""
+            CREATE TABLE chat_history (
+                id SERIAL PRIMARY KEY,
+                session_id TEXT,
+                channel TEXT,
+                user_message TEXT,
+                bot_response TEXT,
+                image_uploaded BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        print("✅ Tabla chat_history creada")
+    
+    # Crear tabla users si no existe
     cur.execute("""
         CREATE TABLE IF NOT EXISTS users (
             user_id TEXT PRIMARY KEY,
@@ -457,14 +512,16 @@ def init_db():
         );
     """)
     
+    # Crear índices
     cur.execute("CREATE INDEX IF NOT EXISTS idx_chat_history_session ON chat_history(session_id);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_users_session ON users(session_id);")
     
     conn.commit()
     cur.close()
     conn.close()
-    print("✅ Base de datos inicializada")
+    print("✅ Base de datos inicializada correctamente")
 
+# Ejecutar migración al iniciar
 init_db()
 
 def save_to_db(session_id, channel, user_message, bot_response, image_flag=False):
@@ -741,8 +798,9 @@ if __name__ == "__main__":
     print("="*60)
     print("🚀 ASISTENTE FINANCIERO UNIAGRARIA")
     print("="*60)
-    print("🎨 Interfaz personalizada con colores institucionales")
+    print("🎨 Colores institucionales: VERDE")
     print(f"📡 Puerto: {port}")
+    print("✅ Migración automática de base de datos")
     print("✅ WhatsApp/Thilio: FUNCIONA")
     print("✅ Web: Interfaz Uniagraria")
     print("="*60)
