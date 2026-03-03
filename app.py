@@ -3,7 +3,7 @@ import requests
 import os
 import psycopg2
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import PlainTextResponse, JSONResponse
+from fastapi.responses import PlainTextResponse, JSONResponse, HTMLResponse
 import uvicorn
 import json
 import re
@@ -37,7 +37,7 @@ HF_HEADERS = {
 CREADOR = "Julian Camilo Quintero Martinez"
 
 SYSTEM_PROMPT = (
-    "Eres el Asistente Financiero Institucional de Uniagraria, "
+    "Eres el Asistente Financiero Institucional de Uniagraria. "
     "Responde SIEMPRE en español, de forma ejecutiva, clara y profesional. y en cualquier idioma si te lo piden. "
     "Especialízate en finanzas corporativas, inversiones, economía, contabilidad. "
     "Debes usar el historial de conversación como memoria válida del usuario durante esta sesión. "
@@ -48,47 +48,404 @@ SYSTEM_PROMPT = (
 )
 
 # ─────────────────────────────────────────
-# BASE DE DATOS NEON - VERSIÓN CORREGIDA
+# HTML PERSONALIZADO PARA UNIAGRARIA
+# ─────────────────────────────────────────
+
+HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Asistente Financiero Institucional | Uniagraria</title>
+    
+    <!-- Bootstrap 5 -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --uniagraria-blue: #0a2a4c;
+            --uniagraria-gold: #c5a028;
+            --uniagraria-light: #f8f9fa;
+            --uniagraria-dark: #1e2a3a;
+        }
+        
+        body {
+            font-family: 'Montserrat', sans-serif;
+            background: linear-gradient(135deg, var(--uniagraria-blue) 0%, #11396d 100%);
+            min-height: 100vh;
+        }
+        
+        .navbar-uniagraria {
+            background: rgba(10, 42, 76, 0.95);
+            backdrop-filter: blur(10px);
+            border-bottom: 3px solid var(--uniagraria-gold);
+            padding: 1rem 0;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        }
+        
+        .navbar-brand {
+            color: white !important;
+            font-weight: 700;
+            font-size: 1.5rem;
+            letter-spacing: 1px;
+        }
+        
+        .navbar-brand i {
+            color: var(--uniagraria-gold);
+            margin-right: 10px;
+            font-size: 2rem;
+        }
+        
+        .chat-container {
+            max-width: 900px;
+            margin: 30px auto;
+            background: rgba(255,255,255,0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        
+        .chat-box {
+            background: white;
+            border-radius: 15px;
+            height: 450px;
+            overflow-y: auto;
+            padding: 20px;
+            border: 2px solid var(--uniagraria-gold);
+            margin-bottom: 20px;
+            scroll-behavior: smooth;
+        }
+        
+        .message {
+            padding: 12px 18px;
+            border-radius: 18px;
+            max-width: 80%;
+            margin-bottom: 10px;
+            animation: fadeIn 0.3s ease;
+            font-size: 0.95rem;
+            line-height: 1.5;
+        }
+        
+        .user-message {
+            background: var(--uniagraria-blue);
+            color: white;
+            margin-left: auto;
+            border-bottom-right-radius: 5px;
+        }
+        
+        .bot-message {
+            background: var(--uniagraria-light);
+            color: var(--uniagraria-dark);
+            border: 1px solid #dee2e6;
+            margin-right: auto;
+            border-bottom-left-radius: 5px;
+        }
+        
+        .bot-message i {
+            color: var(--uniagraria-gold);
+            margin-right: 8px;
+        }
+        
+        .input-group-custom {
+            background: white;
+            border-radius: 50px;
+            padding: 5px;
+            border: 2px solid var(--uniagraria-gold);
+        }
+        
+        .input-group-custom textarea {
+            border: none;
+            border-radius: 50px;
+            padding: 12px 20px;
+            resize: none;
+            font-size: 1rem;
+        }
+        
+        .input-group-custom textarea:focus {
+            outline: none;
+            box-shadow: none;
+        }
+        
+        .btn-uniagraria {
+            background: var(--uniagraria-blue);
+            color: white;
+            border-radius: 50px;
+            padding: 12px 30px;
+            border: none;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+        
+        .btn-uniagraria:hover {
+            background: var(--uniagraria-gold);
+            color: var(--uniagraria-blue);
+            transform: translateY(-2px);
+        }
+        
+        .btn-outline-uniagraria {
+            background: transparent;
+            border: 2px solid var(--uniagraria-gold);
+            color: var(--uniagraria-gold);
+            border-radius: 50px;
+            padding: 10px 20px;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+        
+        .btn-outline-uniagraria:hover {
+            background: var(--uniagraria-gold);
+            color: var(--uniagraria-blue);
+        }
+        
+        .image-preview {
+            max-width: 150px;
+            max-height: 150px;
+            border-radius: 10px;
+            border: 3px solid var(--uniagraria-gold);
+            margin-top: 10px;
+        }
+        
+        .footer-uniagraria {
+            text-align: center;
+            color: rgba(255,255,255,0.7);
+            padding: 20px;
+            font-size: 0.9rem;
+        }
+        
+        .footer-uniagraria i {
+            color: var(--uniagraria-gold);
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .chat-box::-webkit-scrollbar {
+            width: 8px;
+        }
+        
+        .chat-box::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 10px;
+        }
+        
+        .chat-box::-webkit-scrollbar-thumb {
+            background: var(--uniagraria-gold);
+            border-radius: 10px;
+        }
+        
+        .chat-box::-webkit-scrollbar-thumb:hover {
+            background: var(--uniagraria-blue);
+        }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar navbar-uniagraria">
+        <div class="container">
+            <span class="navbar-brand">
+                <i class="fas fa-university"></i>
+                Asistente Financiero Institucional | Uniagraria
+            </span>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="chat-container">
+            
+            <div class="chat-box" id="chatBox">
+                <div class="message bot-message">
+                    <i class="fas fa-robot"></i>
+                    👋 ¡Bienvenido al Asistente Financiero Institucional de Uniagraria!<br>
+                    Estoy aquí para ayudarte con:
+                    <ul class="mt-2 mb-0">
+                        <li>📊 Finanzas corporativas</li>
+                        <li>💹 Inversiones</li>
+                        <li>📈 Economía</li>
+                        <li>🧾 Contabilidad</li>
+                    </ul>
+                    ¿En qué puedo ayudarte hoy?
+                </div>
+            </div>
+
+            <div class="input-group-custom d-flex align-items-center mb-3">
+                <textarea id="userInput" class="form-control" placeholder="Ej: hola soy Ana, mi código es ABC123" rows="1"></textarea>
+                <button class="btn-uniagraria ms-2" onclick="sendMessage()">
+                    <i class="fas fa-paper-plane"></i> Enviar
+                </button>
+            </div>
+
+            <div class="row g-2 align-items-center">
+                <div class="col-md-6">
+                    <div class="d-flex gap-2">
+                        <input type="file" id="imageInput" accept="image/*" class="form-control" style="display: none;">
+                        <button class="btn-outline-uniagraria" onclick="document.getElementById('imageInput').click()">
+                            <i class="fas fa-image"></i> Adjuntar imagen
+                        </button>
+                        <button class="btn-outline-uniagraria" onclick="clearChat()">
+                            <i class="fas fa-trash"></i> Limpiar
+                        </button>
+                    </div>
+                </div>
+                <div class="col-md-6 text-md-end">
+                    <small class="text-white-50">
+                        <i class="fas fa-history"></i> Memoria por usuario activada
+                    </small>
+                </div>
+            </div>
+
+            <div id="preview" class="mt-3"></div>
+        </div>
+    </div>
+
+    <footer class="footer-uniagraria">
+        <i class="fas fa-copyright"></i> 2026 Uniagraria · Proyecto institucional desarrollado por 
+        <span style="color: var(--uniagraria-gold); font-weight: 600;">Julian Camilo Quintero Martinez</span>
+    </footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
+    
+    <script>
+        let sessionId = localStorage.getItem('sessionId');
+        if (!sessionId) {
+            sessionId = 'session_' + Math.random().toString(36).substring(2, 15);
+            localStorage.setItem('sessionId', sessionId);
+        }
+
+        document.getElementById('userInput').addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = (this.scrollHeight) + 'px';
+        });
+
+        document.getElementById('userInput').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
+
+        document.getElementById('imageInput').addEventListener('change', function(e) {
+            const preview = document.getElementById('preview');
+            preview.innerHTML = '';
+            
+            if (this.files && this.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = document.createElement('img');
+                    img.src = e.target.result;
+                    img.className = 'image-preview';
+                    preview.appendChild(img);
+                }
+                reader.readAsDataURL(this.files[0]);
+            }
+        });
+
+        function sendMessage() {
+            const input = document.getElementById('userInput');
+            const message = input.value.trim();
+            const fileInput = document.getElementById('imageInput');
+            const chatBox = document.getElementById('chatBox');
+
+            if (!message && !fileInput.files[0]) return;
+
+            const userDiv = document.createElement('div');
+            userDiv.className = 'message user-message';
+            
+            if (message) {
+                userDiv.innerHTML = message;
+            }
+            
+            if (fileInput.files[0]) {
+                const img = document.createElement('img');
+                img.src = URL.createObjectURL(fileInput.files[0]);
+                img.style.maxWidth = '150px';
+                img.style.borderRadius = '10px';
+                img.style.marginTop = '10px';
+                userDiv.appendChild(document.createElement('br'));
+                userDiv.appendChild(img);
+            }
+            
+            chatBox.appendChild(userDiv);
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            const formData = new FormData();
+            formData.append('message', message);
+            formData.append('session_id', sessionId);
+            if (fileInput.files[0]) {
+                formData.append('image', fileInput.files[0]);
+            }
+
+            fetch('/chat', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                const botDiv = document.createElement('div');
+                botDiv.className = 'message bot-message';
+                botDiv.innerHTML = '<i class="fas fa-robot"></i> ' + data.response;
+                chatBox.appendChild(botDiv);
+                chatBox.scrollTop = chatBox.scrollHeight;
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                const errorDiv = document.createElement('div');
+                errorDiv.className = 'message bot-message';
+                errorDiv.innerHTML = '<i class="fas fa-exclamation-triangle"></i> Error al conectar con el servidor';
+                chatBox.appendChild(errorDiv);
+            });
+
+            input.value = '';
+            input.style.height = 'auto';
+            fileInput.value = '';
+            document.getElementById('preview').innerHTML = '';
+        }
+
+        function clearChat() {
+            if (confirm('¿Estás seguro de limpiar la conversación?')) {
+                document.getElementById('chatBox').innerHTML = `
+                    <div class="message bot-message">
+                        <i class="fas fa-robot"></i>
+                        Conversación limpiada. ¿En qué puedo ayudarte?
+                    </div>
+                `;
+            }
+        }
+    </script>
+</body>
+</html>
+"""
+
+# ─────────────────────────────────────────
+# BASE DE DATOS NEON
 # ─────────────────────────────────────────
 
 def get_db_connection():
     return psycopg2.connect(DATABASE_URL, sslmode="require")
 
 def init_db():
-    """Inicializa las tablas y verifica que exista created_at"""
     conn = get_db_connection()
     cur = conn.cursor()
     
-    # Crear tabla chat_history si no existe
     cur.execute("""
         CREATE TABLE IF NOT EXISTS chat_history (
             id SERIAL PRIMARY KEY,
-            user_id TEXT,
+            session_id TEXT,
             channel TEXT,
             user_message TEXT,
             bot_response TEXT,
-            image_uploaded BOOLEAN DEFAULT FALSE
+            image_uploaded BOOLEAN DEFAULT FALSE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
     """)
     
-    # Verificar si la columna created_at existe
-    cur.execute("""
-        SELECT column_name 
-        FROM information_schema.columns 
-        WHERE table_name='chat_history' AND column_name='created_at'
-    """)
-    column_exists = cur.fetchone()
-    
-    # Si no existe, agregarla
-    if not column_exists:
-        print("🔄 Agregando columna created_at a chat_history...")
-        cur.execute("""
-            ALTER TABLE chat_history 
-            ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        """)
-        print("✅ Columna created_at agregada correctamente")
-    
-    # Crear tabla users
     cur.execute("""
         CREATE TABLE IF NOT EXISTS users (
             user_id TEXT PRIMARY KEY,
@@ -100,47 +457,42 @@ def init_db():
         );
     """)
     
-    # Índices
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_chat_history_user_id ON chat_history(user_id);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_users_session_id ON users(session_id);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_users_user_name ON users(user_name);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_users_user_code ON users(user_code);")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_chat_history_session ON chat_history(session_id);")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_users_session ON users(session_id);")
     
     conn.commit()
     cur.close()
     conn.close()
-    print("✅ Base de datos inicializada correctamente")
+    print("✅ Base de datos inicializada")
 
-# Ejecutar inicialización
 init_db()
 
-def save_to_db(user_id, channel, user_message, bot_response, image_flag=False):
+def save_to_db(session_id, channel, user_message, bot_response, image_flag=False):
     try:
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("""
             INSERT INTO chat_history 
-            (user_id, channel, user_message, bot_response, image_uploaded, created_at)
+            (session_id, channel, user_message, bot_response, image_uploaded, created_at)
             VALUES (%s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
-        """, (user_id, channel, user_message, bot_response, image_flag))
+        """, (session_id, channel, user_message, bot_response, image_flag))
         conn.commit()
         cur.close()
         conn.close()
-        print(f"✅ Mensaje guardado para usuario {user_id}")
     except Exception as e:
         print(f"❌ Error DB: {e}")
 
-def get_last_messages(user_id, limit=10):
+def get_last_messages(session_id, limit=10):
     try:
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("""
             SELECT user_message, bot_response
             FROM chat_history
-            WHERE user_id = %s
+            WHERE session_id = %s
             ORDER BY created_at ASC
             LIMIT %s
-        """, (user_id, limit))
+        """, (session_id, limit))
         rows = cur.fetchall()
         cur.close()
         conn.close()
@@ -148,9 +500,6 @@ def get_last_messages(user_id, limit=10):
     except Exception as e:
         print(f"Error obteniendo historial: {e}")
         return []
-
-def create_session():
-    return str(uuid.uuid4())
 
 def get_or_create_user(session_id):
     try:
@@ -208,36 +557,6 @@ def update_user_info(user_id, user_name=None, user_code=None):
         print(f"❌ Error actualizando usuario: {e}")
         return False
 
-def get_user_by_name(user_name):
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT user_id, user_name, user_code FROM users WHERE user_name ILIKE %s", (user_name,))
-        result = cur.fetchone()
-        cur.close()
-        conn.close()
-        if result:
-            return {"user_id": result[0], "name": result[1], "code": result[2]}
-        return None
-    except Exception as e:
-        print(f"❌ Error buscando usuario: {e}")
-        return None
-
-def get_user_by_code(user_code):
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT user_id, user_name, user_code FROM users WHERE user_code = %s", (user_code,))
-        result = cur.fetchone()
-        cur.close()
-        conn.close()
-        if result:
-            return {"user_id": result[0], "name": result[1], "code": result[2]}
-        return None
-    except Exception as e:
-        print(f"❌ Error buscando usuario: {e}")
-        return None
-
 def extract_info_from_message(message):
     extracted = {"name": None, "code": None}
     
@@ -271,7 +590,7 @@ def extract_info_from_message(message):
 # FUNCIÓN IA
 # ─────────────────────────────────────────
 
-def ask_llm(user_id: str, user_name: str, user_code: str, message: str, history: list) -> str:
+def ask_llm(user_name: str, user_code: str, message: str, history: list) -> str:
     if not message or not message.strip():
         return "Por favor, escribe una pregunta."
 
@@ -335,18 +654,41 @@ def ask_llm(user_id: str, user_name: str, user_code: str, message: str, history:
 
 app = FastAPI(title="Asistente Financiero Institucional Uniagraria")
 
+@app.get("/", response_class=HTMLResponse)
+async def home():
+    return HTML_TEMPLATE
+
+@app.post("/chat")
+async def chat(request: Request):
+    form = await request.form()
+    message = form.get("message", "").strip()
+    session_id = form.get("session_id", str(uuid.uuid4()))
+    
+    user_id, user_name, user_code = get_or_create_user(session_id)
+    history = get_last_messages(session_id)
+    extracted = extract_info_from_message(message)
+    
+    if extracted["name"] and not user_name:
+        update_user_info(user_id, user_name=extracted["name"])
+        user_name = extracted["name"]
+    if extracted["code"] and not user_code:
+        update_user_info(user_id, user_code=extracted["code"])
+        user_code = extracted["code"]
+    
+    answer = ask_llm(user_name, user_code, message, history)
+    save_to_db(session_id, "web", message, answer)
+    
+    return JSONResponse({"response": answer})
+
 @app.post("/whatsapp")
 async def whatsapp_webhook(request: Request):
     form = await request.form()
     incoming_msg = form.get("Body", "").strip()
     sender = form.get("From", "unknown")
     
-    user_info = get_user_by_code(sender) or get_user_by_name(sender) or {"user_id": sender, "name": None, "code": None}
-    user_id = user_info["user_id"]
-    user_name = user_info["name"]
-    user_code = user_info["code"]
-    
-    history = get_last_messages(user_id)
+    session_id = f"wa_{sender.replace('+', '')}"
+    user_id, user_name, user_code = get_or_create_user(session_id)
+    history = get_last_messages(session_id)
     extracted = extract_info_from_message(incoming_msg)
     
     if extracted["name"] and not user_name:
@@ -356,8 +698,8 @@ async def whatsapp_webhook(request: Request):
         update_user_info(user_id, user_code=extracted["code"])
         user_code = extracted["code"]
     
-    answer = ask_llm(user_id, user_name, user_code, incoming_msg, history)
-    save_to_db(user_id, "whatsapp", incoming_msg, answer)
+    answer = ask_llm(user_name, user_code, incoming_msg, history)
+    save_to_db(session_id, "whatsapp", incoming_msg, answer)
 
     twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response><Message>{answer}</Message></Response>"""
@@ -380,12 +722,6 @@ async def metrics():
     
     cur.execute("SELECT COUNT(*) FROM users")
     total_users = cur.fetchone()[0]
-    
-    cur.execute("SELECT COUNT(*) FROM users WHERE user_code IS NOT NULL")
-    users_with_code = cur.fetchone()[0]
-    
-    cur.execute("SELECT COUNT(*) FROM users WHERE user_name IS NOT NULL")
-    users_with_name = cur.fetchone()[0]
 
     cur.close()
     conn.close()
@@ -393,115 +729,8 @@ async def metrics():
     return JSONResponse({
         "total_messages": total,
         "total_users": total_users,
-        "users_with_name": users_with_name,
-        "users_with_code": users_with_code,
         "by_channel": {r[0]: r[1] for r in rows}
     })
-
-@app.get("/admin/users")
-async def list_users():
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT user_id, user_name, user_code, last_seen 
-        FROM users 
-        WHERE user_name IS NOT NULL OR user_code IS NOT NULL
-        ORDER BY last_seen DESC 
-        LIMIT 100
-    """)
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    users = []
-    for row in rows:
-        users.append({
-            "user_id": row[0],
-            "name": row[1],
-            "code": row[2],
-            "last_seen": str(row[3])
-        })
-    
-    return JSONResponse({"users": users})
-
-@app.get("/admin/user/{user_id}")
-async def get_user(user_id: str):
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT user_name, user_code FROM users WHERE user_id = %s", (user_id,))
-    result = cur.fetchone()
-    cur.close()
-    conn.close()
-    
-    if result:
-        return JSONResponse({
-            "user_id": user_id,
-            "name": result[0],
-            "code": result[1]
-        })
-    return JSONResponse({"error": "Usuario no encontrado"}, status_code=404)
-
-# ─────────────────────────────────────────
-# GRADIO
-# ─────────────────────────────────────────
-
-def gradio_respond(message, chat_history, session_state):
-    if not message:
-        return "", chat_history, session_state
-    
-    if not session_state:
-        session_id = create_session()
-        session_state = {"session_id": session_id}
-    
-    user_id, user_name, user_code = get_or_create_user(session_state["session_id"])
-    
-    if not user_id:
-        return "", chat_history, session_state
-    
-    history = get_last_messages(user_id)
-    extracted = extract_info_from_message(message)
-    
-    if extracted["name"] and not user_name:
-        update_user_info(user_id, user_name=extracted["name"])
-        user_name = extracted["name"]
-    if extracted["code"] and not user_code:
-        update_user_info(user_id, user_code=extracted["code"])
-        user_code = extracted["code"]
-    
-    answer = ask_llm(user_id, user_name, user_code, message, history)
-    save_to_db(user_id, "web", message, answer)
-    
-    chat_history = chat_history or []
-    chat_history.append((message, answer))
-    
-    return "", chat_history, session_state
-
-with gr.Blocks(title="Asistente Financiero Uniagraria", theme=gr.themes.Soft(primary_hue="green")) as demo:
-    gr.Markdown("""
-    # 💰 Sistema Inteligente de Consultoría Financiera
-    ### Asistente Institucional Uniagraria
-    ---
-    """)
-    
-    chatbot = gr.Chatbot(height=450)
-    
-    with gr.Row():
-        msg = gr.Textbox(
-            label="Tu mensaje",
-            placeholder="Ej: hola soy Ana, mi código es ABC123",
-            scale=4,
-            container=False
-        )
-        send_btn = gr.Button("Enviar", variant="primary", scale=1)
-    
-    clear = gr.Button("🗑️ Limpiar")
-    session_state = gr.State({})
-    
-    msg.submit(gradio_respond, [msg, chatbot, session_state], [msg, chatbot, session_state])
-    send_btn.click(gradio_respond, [msg, chatbot, session_state], [msg, chatbot, session_state])
-    clear.click(lambda: [], None, chatbot)
-
-app = gr.mount_gradio_app(app, demo, path="/")
 
 # ─────────────────────────────────────────
 # ARRANQUE
@@ -509,6 +738,12 @@ app = gr.mount_gradio_app(app, demo, path="/")
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
-    print(f"🚀 Servidor en puerto {port}")
-    print("✅ Sistema listo - Memoria por usuario activada")
+    print("="*60)
+    print("🚀 ASISTENTE FINANCIERO UNIAGRARIA")
+    print("="*60)
+    print("🎨 Interfaz personalizada con colores institucionales")
+    print(f"📡 Puerto: {port}")
+    print("✅ WhatsApp/Thilio: FUNCIONA")
+    print("✅ Web: Interfaz Uniagraria")
+    print("="*60)
     uvicorn.run(app, host="0.0.0.0", port=port)
