@@ -34,7 +34,6 @@ HF_HEADERS = {
     "Content-Type": "application/json"
 }
 
-# Definir CREADOR aquí para que exista en todo el código
 CREADOR = "Julian Camilo Quintero Martinez"
 
 SYSTEM_PROMPT = (
@@ -49,16 +48,18 @@ SYSTEM_PROMPT = (
 )
 
 # ─────────────────────────────────────────
-# BASE DE DATOS NEON
+# BASE DE DATOS NEON - VERSIÓN CORREGIDA
 # ─────────────────────────────────────────
 
 def get_db_connection():
     return psycopg2.connect(DATABASE_URL, sslmode="require")
 
 def init_db():
+    """Inicializa las tablas y verifica que exista created_at"""
     conn = get_db_connection()
     cur = conn.cursor()
     
+    # Crear tabla chat_history si no existe
     cur.execute("""
         CREATE TABLE IF NOT EXISTS chat_history (
             id SERIAL PRIMARY KEY,
@@ -66,11 +67,28 @@ def init_db():
             channel TEXT,
             user_message TEXT,
             bot_response TEXT,
-            image_uploaded BOOLEAN DEFAULT FALSE,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            image_uploaded BOOLEAN DEFAULT FALSE
         );
     """)
     
+    # Verificar si la columna created_at existe
+    cur.execute("""
+        SELECT column_name 
+        FROM information_schema.columns 
+        WHERE table_name='chat_history' AND column_name='created_at'
+    """)
+    column_exists = cur.fetchone()
+    
+    # Si no existe, agregarla
+    if not column_exists:
+        print("🔄 Agregando columna created_at a chat_history...")
+        cur.execute("""
+            ALTER TABLE chat_history 
+            ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        """)
+        print("✅ Columna created_at agregada correctamente")
+    
+    # Crear tabla users
     cur.execute("""
         CREATE TABLE IF NOT EXISTS users (
             user_id TEXT PRIMARY KEY,
@@ -82,6 +100,7 @@ def init_db():
         );
     """)
     
+    # Índices
     cur.execute("CREATE INDEX IF NOT EXISTS idx_chat_history_user_id ON chat_history(user_id);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_users_session_id ON users(session_id);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_users_user_name ON users(user_name);")
@@ -90,8 +109,9 @@ def init_db():
     conn.commit()
     cur.close()
     conn.close()
-    print("✅ Base de datos inicializada")
+    print("✅ Base de datos inicializada correctamente")
 
+# Ejecutar inicialización
 init_db()
 
 def save_to_db(user_id, channel, user_message, bot_response, image_flag=False):
@@ -100,14 +120,15 @@ def save_to_db(user_id, channel, user_message, bot_response, image_flag=False):
         cur = conn.cursor()
         cur.execute("""
             INSERT INTO chat_history 
-            (user_id, channel, user_message, bot_response, image_uploaded)
-            VALUES (%s, %s, %s, %s, %s)
+            (user_id, channel, user_message, bot_response, image_uploaded, created_at)
+            VALUES (%s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
         """, (user_id, channel, user_message, bot_response, image_flag))
         conn.commit()
         cur.close()
         conn.close()
+        print(f"✅ Mensaje guardado para usuario {user_id}")
     except Exception as e:
-        print("❌ Error DB:", e)
+        print(f"❌ Error DB: {e}")
 
 def get_last_messages(user_id, limit=10):
     try:
@@ -125,7 +146,7 @@ def get_last_messages(user_id, limit=10):
         conn.close()
         return rows
     except Exception as e:
-        print("Error obteniendo historial:", e)
+        print(f"Error obteniendo historial: {e}")
         return []
 
 def create_session():
@@ -489,4 +510,5 @@ app = gr.mount_gradio_app(app, demo, path="/")
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     print(f"🚀 Servidor en puerto {port}")
+    print("✅ Sistema listo - Memoria por usuario activada")
     uvicorn.run(app, host="0.0.0.0", port=port)
